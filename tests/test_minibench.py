@@ -1,7 +1,7 @@
 """MiniBench rollover (minibench.py) with fake Metaculus API replies."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import health_check
 from gemini_budget import MemoryStore
@@ -87,89 +87,49 @@ def test_lookup_failure_falls_back_to_the_slug():
     assert current_minibench(fake({}), NOW, MemoryStore(), no_pause)[0] == "minibench"
 
 
-def test_health_warns_not_red_when_minibench_is_quiet():
-    report = health_check.Report()
-    health_check.check_minibench_activity(0, report)
-    assert report.warnings and not report.red
-    ok = health_check.Report()
-    health_check.check_minibench_activity(4, ok)
-    assert ok.ok and not ok.warnings and not ok.red
-
-
-class DateOnlyApi:
-    """Fake Metaculus: like the real API, open_time_lt is cut to a date (open before 00:00 UTC that day)."""
-
-    def __init__(self, open_times):  # type: ignore[no-untyped-def]
-        self.open_times, self.filters = open_times, []
-
-    async def get_questions_matching_filter(self, api_filter, error_if_question_target_missed=True):  # type: ignore[no-untyped-def]
-        from types import SimpleNamespace
-
-        self.filters.append(api_filter)
-        cut = api_filter.open_time_lt
-        midnight = cut.replace(hour=0, minute=0, second=0, microsecond=0) if cut else None
-        return [SimpleNamespace(id_of_question=i, id_of_post=i) for i, opened in self.open_times.items()
-                if midnight is None or opened < midnight]
-
-
-def test_minibench_round_opened_today_counts_as_active():
-    # 2 Nov: round 33135 opened at 00:52 UTC; the 06:06 health run warned "no open questions" (then a 3-day window).
-    now = datetime(2026, 11, 2, 6, 6, tzinfo=timezone.utc)
-    api = DateOnlyApi({46368: datetime(2026, 11, 2, 0, 52, tzinfo=timezone.utc),
-                       46369: datetime(2026, 11, 2, 1, 12, tzinfo=timezone.utc)})
-    assert health_check.minibench_recently_open(33135, now, client=api) == 2
-    assert all(f.open_time_lt is None for f in api.filters)
-    report = health_check.Report()
-    health_check.check_minibench_activity(health_check.minibench_recently_open(33135, now, client=api), report)
-    assert report.ok == ["MiniBench had 2 open question(s) in the last 10 days"] and not report.warnings
-    quiet = health_check.Report()
-    health_check.check_minibench_activity(health_check.minibench_recently_open(33135, now, client=DateOnlyApi({})), quiet)
-    assert quiet.warnings and not quiet.ok
-
-
-# Architect, 28 Nov: warn only when the round has ended with no new round found,
-# or after 10+ days with no open MiniBench question (the second week of a round
-# usually has none: round 33169, 59 questions, ends 4 Dec).
+# Architect, 28 Nov: quiet while a round runs (its second week usually has no
+# questions: round 33169, 59 questions, ends 4 Dec). Warn only when the current
+# round's end date passed more than 48 hours ago and no new round has been found.
 ROUND_END = datetime(2026, 12, 4, tzinfo=timezone.utc)
 
 
-def test_quiet_week_inside_a_running_round_is_not_a_warning():
-    # 28 Nov: last question seen open 18 Nov, round runs to 4 Dec -> questions open in the 10-day window.
-    now = datetime(2026, 11, 28, 15, 54, tzinfo=timezone.utc)
+def test_running_round_with_no_open_questions_for_16_days_is_no_warning():
+    # Last question open 18 Nov; 16 days later the round is still running (ends 4 Dec 00:00).
+    now = datetime(2026, 12, 3, 23, tzinfo=timezone.utc)
     report = health_check.Report()
-    health_check.check_minibench_activity(3, report, ROUND_END, now, 33169)
-    assert report.ok == ["MiniBench had 3 open question(s) in the last 10 days"] and not report.warnings
+    health_check.check_minibench_activity(report, ROUND_END, now, 33169)
+    assert report.ok == ["MiniBench round 33169 runs until 2026-12-04"] and not report.warnings and not report.red
 
 
-def test_ten_quiet_days_warn():
+def test_end_date_plus_49_hours_without_a_new_round_warns():
     report = health_check.Report()
-    health_check.check_minibench_activity(0, report, ROUND_END, datetime(2026, 11, 29, 6, tzinfo=timezone.utc), 33169)
-    assert report.warnings == ["MiniBench has had no open questions for 10 days (new round not found, or a pause)"]
-    assert not report.red
-
-
-def test_round_ended_without_a_new_round_warns_even_with_recent_questions():
-    report = health_check.Report()
-    health_check.check_minibench_activity(5, report, ROUND_END, datetime(2026, 12, 4, 6, tzinfo=timezone.utc), 33169)
-    assert report.warnings == ["MiniBench round 33169 ended 2026-12-04 and no new round was found"]
+    health_check.check_minibench_activity(report, ROUND_END, ROUND_END + timedelta(hours=49), 33169)
+    assert report.warnings == ["MiniBench round 33169 ended 2026-12-04 (over 48 hours ago) and no new round was found"]
     assert not report.ok and not report.red
 
 
-def test_unknown_round_end_uses_the_ten_day_rule_only():
-    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
-    busy = health_check.Report()
-    health_check.check_minibench_activity(2, busy, None, now, "minibench")
-    assert busy.ok and not busy.warnings
-    quiet = health_check.Report()
-    health_check.check_minibench_activity(0, quiet, None, now, "minibench")
-    assert quiet.warnings and not quiet.red
+def test_new_round_found_is_no_warning():
+    late = ROUND_END + timedelta(hours=49)
+    # Found and running: current_minibench returns it, with its own future end date.
+    running = health_check.Report()
+    health_check.check_minibench_activity(running, datetime(2026, 12, 25, tzinfo=timezone.utc), late, 33180)
+    assert running.ok and not running.warnings
+    # Found but not started yet: next_id in status/minibench.json.
+    upcoming = health_check.Report()
+    health_check.check_minibench_activity(upcoming, ROUND_END, late, 33169, next_round=33180)
+    assert upcoming.ok == ["MiniBench round 33169 ended 2026-12-04; next round 33180 found"] and not upcoming.warnings
 
 
-def test_window_is_ten_days():
-    now = datetime(2026, 11, 28, 6, tzinfo=timezone.utc)
-    api = DateOnlyApi({})
-    health_check.minibench_recently_open(33169, now, client=api)
-    assert all(f.close_time_gt == datetime(2026, 11, 18, 6, tzinfo=timezone.utc) for f in api.filters)
+def test_inside_the_48_hours_after_the_end_is_no_warning():
+    report = health_check.Report()
+    health_check.check_minibench_activity(report, ROUND_END, ROUND_END + timedelta(hours=47), 33169)
+    assert report.ok and not report.warnings
+
+
+def test_unreadable_end_date_is_no_warning():
+    report = health_check.Report()
+    health_check.check_minibench_activity(report, None, ROUND_END + timedelta(days=30), "minibench")
+    assert report.ok == ["MiniBench round minibench: end date not readable (no warning)"] and not report.warnings
 
 
 def test_round_end_read_from_the_tournament_and_never_raises():
@@ -180,3 +140,16 @@ def test_round_end_read_from_the_tournament_and_never_raises():
         raise RuntimeError("down")
 
     assert health_check.minibench_round_end(33169, broken) is None
+
+
+def test_next_round_read_from_the_status_file():
+    assert health_check.minibench_next_round(33169, MemoryStore({"id": 33169, "next_id": 33180})) == 33180
+    assert health_check.minibench_next_round(33169, MemoryStore({"id": 33169, "next_id": 33169})) is None  # not newer
+    assert health_check.minibench_next_round(33169, MemoryStore({"id": 33169})) is None
+    assert health_check.minibench_next_round("minibench", MemoryStore({"next_id": 33180})) == 33180
+
+    class Broken:
+        def load(self):  # type: ignore[no-untyped-def]
+            raise RuntimeError("down")
+
+    assert health_check.minibench_next_round(33169, Broken()) is None

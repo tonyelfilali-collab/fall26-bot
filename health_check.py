@@ -9,10 +9,9 @@ emails Tony) if:
 - there has been no successful tournament run for 3 hours;
 - no live tournament run has STARTED (a runner picked it up) in 45 minutes;
 - any workflow is not "active" (e.g. paused for inactivity), named.
-Warns (yellow, not red) if the MiniBench round's end date has passed and no
-new round was found, or if no MiniBench question has been open for 10 days
-(architect, 28 Nov: the second week of a round usually has no questions, so a
-quiet week is normal), if any Gemini model has less than 20% of its daily
+Warns (yellow, not red) if the current MiniBench round's end date passed more
+than 48 hours ago and no new round has been found (architect, 28 Nov: quiet
+while a round runs; its second week usually has no questions), if any Gemini model has less than 20% of its daily
 quota left (07:00 UK is the end of Google's quota day, so this is normal on
 busy days), if AskNews still returns 402, if any tournament run in the last
 24 hours could not save a question's JSON log or the quota ledger, or if main's
@@ -66,7 +65,7 @@ CLOSING_SOON = timedelta(minutes=60)
 MAX_TIME_WITHOUT_SUCCESS = timedelta(hours=3)
 MAX_TIME_WITHOUT_START = timedelta(minutes=45)
 MIN_QUOTA_LEFT = 0.2
-MINIBENCH_QUIET_LIMIT = timedelta(days=10)  # architect, 28 Nov (was 3)
+MINIBENCH_ROUND_GRACE = timedelta(hours=48)  # architect, 28 Nov: warn 48 h after the round ends
 WATCHED_ANNOTATIONS = (LOG_FAILURE_ANNOTATION, "quota-ledger-failed", COMMENT_FAILED_ANNOTATION)
 # summer (BST) -> 06:00 UTC, winter (GMT) -> 07:00 UTC
 _UK_7AM_CRON = {timedelta(hours=1): "0 6 * * *", timedelta(0): "0 7 * * *"}
@@ -143,23 +142,24 @@ def check_recent_start(last_start: datetime | None, now: datetime, report: Repor
         report.ok.append(f"Last live tournament run started {minutes} min ago")
 
 
-def check_minibench_activity(recently_open: int, report: Report, round_end: datetime | None = None,
-                             now: datetime | None = None, round_id: int | str | None = None) -> None:
-    """recently_open: MiniBench questions open at some point in the last 10 days.
-    round_end: the current round's end date (None when unknown). current_minibench
-    gives the newest RUNNING round, so an end date in the past means no new round
-    was found."""
-    days = MINIBENCH_QUIET_LIMIT.days
-    if round_end is not None and now is not None and round_end <= now:
+def check_minibench_activity(report: Report, round_end: datetime | None, now: datetime,
+                             round_id: int | str, next_round: int | None = None) -> None:
+    """Warns only when the current round ended more than 48 hours ago and no new
+    round has been found. current_minibench gives the newest RUNNING round, so a
+    running new round shows here with its own (future) end date; next_round is a
+    new round found but not started yet (status/minibench.json next_id)."""
+    if round_end is None:
+        report.ok.append(f"MiniBench round {round_id}: end date not readable (no warning)")
+    elif now < round_end:
+        report.ok.append(f"MiniBench round {round_id} runs until {round_end:%Y-%m-%d}")
+    elif next_round is not None:
+        report.ok.append(f"MiniBench round {round_id} ended {round_end:%Y-%m-%d}; next round {next_round} found")
+    elif now - round_end > MINIBENCH_ROUND_GRACE:
         report.warnings.append(
-            f"MiniBench round {round_id} ended {round_end:%Y-%m-%d} and no new round was found"
-        )
-    elif recently_open == 0:
-        report.warnings.append(
-            f"MiniBench has had no open questions for {days} days (new round not found, or a pause)"
+            f"MiniBench round {round_id} ended {round_end:%Y-%m-%d} (over 48 hours ago) and no new round was found"
         )
     else:
-        report.ok.append(f"MiniBench had {recently_open} open question(s) in the last {days} days")
+        report.ok.append(f"MiniBench round {round_id} ended {round_end:%Y-%m-%d}; looking for the next round")
 
 
 def minibench_round_end(minibench_id: int | str, fetch=None) -> datetime | None:  # type: ignore[no-untyped-def]
@@ -171,6 +171,21 @@ def minibench_round_end(minibench_id: int | str, fetch=None) -> datetime | None:
         return _time(found.get("close_date")) if isinstance(found, dict) else None
     except Exception:
         return None
+
+
+def minibench_next_round(minibench_id: int | str, store=None) -> int | None:  # type: ignore[no-untyped-def]
+    """A newer round found by the live run but not started yet (status/minibench.json
+    next_id), or None. Never raises."""
+    from minibench import _default_store
+
+    try:
+        saved = (store if store is not None else _default_store()).load() or {}
+    except Exception:
+        return None
+    next_id = saved.get("next_id")
+    if not isinstance(next_id, int) or isinstance(next_id, bool):
+        return None
+    return next_id if not str(minibench_id).isdigit() or next_id > int(minibench_id) else None
 
 
 def check_gemini_quota(ledger: dict | None, today: str, report: Report) -> None:
@@ -443,31 +458,6 @@ def open_questions(minibench_id: int | str) -> dict:
     }
 
 
-def minibench_recently_open(minibench_id: int | str, now: datetime, client=None) -> int:  # type: ignore[no-untyped-def]
-    """MiniBench questions (current round and the slug's) open at some point in the last 10 days."""
-    from forecasting_tools import ApiFilter, MetaculusClient
-
-    from minibench import MINIBENCH_SLUG
-
-    client = client or MetaculusClient()
-    seen = set()
-    for tournament in dict.fromkeys([minibench_id, MINIBENCH_SLUG]):
-        # No open_time_lt: the library sends it as a date ("open before today 00:00
-        # UTC"), which dropped a round opened today (2 Nov: false warning). The
-        # statuses already leave out questions that haven't opened yet.
-        api_filter = ApiFilter(
-            allowed_tournaments=[tournament],
-            allowed_statuses=["open", "closed", "resolved"],
-            close_time_gt=now - MINIBENCH_QUIET_LIMIT,
-            group_question_mode="unpack_subquestions",
-        )
-        questions = asyncio.run(
-            client.get_questions_matching_filter(api_filter, error_if_question_target_missed=False)
-        )
-        seen |= {q.id_of_question or q.id_of_post for q in questions}
-    return len(seen)
-
-
 def missed_questions(since: datetime, minibench_id: int | str) -> dict:
     """Tournament questions that closed since `since` (ours or not)."""
     from forecasting_tools import ApiFilter, MetaculusClient
@@ -558,8 +548,8 @@ def run(simulate_miss: bool) -> Report:
     checks = [
         ("missed questions", lambda: check_missed_questions(missed_questions(now - timedelta(hours=24), minibench_id), report)),
         ("open questions", lambda: check_open_questions(open_questions(minibench_id), now, report)),
-        ("MiniBench activity", lambda: check_minibench_activity(
-            minibench_recently_open(minibench_id, now), report, minibench_round_end(minibench_id), now, minibench_id)),
+        ("MiniBench round", lambda: check_minibench_activity(
+            report, minibench_round_end(minibench_id), now, minibench_id, minibench_next_round(minibench_id))),
         ("recent runs", lambda: check_recent_success(last_successful_tournament_run(), now, report)),
         ("recent start", lambda: check_recent_start(last_started_run(recent_runs(now - timedelta(hours=2)), run_jobs, now), now, report)),
         (
