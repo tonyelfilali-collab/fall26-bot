@@ -9,8 +9,10 @@ emails Tony) if:
 - there has been no successful tournament run for 3 hours;
 - no live tournament run has STARTED (a runner picked it up) in 45 minutes;
 - any workflow is not "active" (e.g. paused for inactivity), named.
-Warns (yellow, not red) if MiniBench has had no open question for 3 days
-(e.g. a new round the bot can't find), if any Gemini model has less than 20% of its daily
+Warns (yellow, not red) if the MiniBench round's end date has passed and no
+new round was found, or if no MiniBench question has been open for 10 days
+(architect, 28 Nov: the second week of a round usually has no questions, so a
+quiet week is normal), if any Gemini model has less than 20% of its daily
 quota left (07:00 UK is the end of Google's quota day, so this is normal on
 busy days), if AskNews still returns 402, if any tournament run in the last
 24 hours could not save a question's JSON log or the quota ledger, or if main's
@@ -64,7 +66,7 @@ CLOSING_SOON = timedelta(minutes=60)
 MAX_TIME_WITHOUT_SUCCESS = timedelta(hours=3)
 MAX_TIME_WITHOUT_START = timedelta(minutes=45)
 MIN_QUOTA_LEFT = 0.2
-MINIBENCH_QUIET_LIMIT = timedelta(days=3)
+MINIBENCH_QUIET_LIMIT = timedelta(days=10)  # architect, 28 Nov (was 3)
 WATCHED_ANNOTATIONS = (LOG_FAILURE_ANNOTATION, "quota-ledger-failed", COMMENT_FAILED_ANNOTATION)
 # summer (BST) -> 06:00 UTC, winter (GMT) -> 07:00 UTC
 _UK_7AM_CRON = {timedelta(hours=1): "0 6 * * *", timedelta(0): "0 7 * * *"}
@@ -141,14 +143,34 @@ def check_recent_start(last_start: datetime | None, now: datetime, report: Repor
         report.ok.append(f"Last live tournament run started {minutes} min ago")
 
 
-def check_minibench_activity(recently_open: int, report: Report) -> None:
-    """recently_open: MiniBench questions open at some point in the last 3 days."""
-    if recently_open == 0:
+def check_minibench_activity(recently_open: int, report: Report, round_end: datetime | None = None,
+                             now: datetime | None = None, round_id: int | str | None = None) -> None:
+    """recently_open: MiniBench questions open at some point in the last 10 days.
+    round_end: the current round's end date (None when unknown). current_minibench
+    gives the newest RUNNING round, so an end date in the past means no new round
+    was found."""
+    days = MINIBENCH_QUIET_LIMIT.days
+    if round_end is not None and now is not None and round_end <= now:
         report.warnings.append(
-            "MiniBench has had no open questions for 3 days (new round not found, or a pause)"
+            f"MiniBench round {round_id} ended {round_end:%Y-%m-%d} and no new round was found"
+        )
+    elif recently_open == 0:
+        report.warnings.append(
+            f"MiniBench has had no open questions for {days} days (new round not found, or a pause)"
         )
     else:
-        report.ok.append(f"MiniBench had {recently_open} open question(s) in the last 3 days")
+        report.ok.append(f"MiniBench had {recently_open} open question(s) in the last {days} days")
+
+
+def minibench_round_end(minibench_id: int | str, fetch=None) -> datetime | None:  # type: ignore[no-untyped-def]
+    """The round's end date (close_date), or None if it can't be read. Never raises."""
+    from minibench import _metaculus_get, _time
+
+    try:
+        found = (fetch or _metaculus_get)(f"projects/tournaments/{minibench_id}/")
+        return _time(found.get("close_date")) if isinstance(found, dict) else None
+    except Exception:
+        return None
 
 
 def check_gemini_quota(ledger: dict | None, today: str, report: Report) -> None:
@@ -422,7 +444,7 @@ def open_questions(minibench_id: int | str) -> dict:
 
 
 def minibench_recently_open(minibench_id: int | str, now: datetime, client=None) -> int:  # type: ignore[no-untyped-def]
-    """MiniBench questions (current round and the slug's) open at some point in the last 3 days."""
+    """MiniBench questions (current round and the slug's) open at some point in the last 10 days."""
     from forecasting_tools import ApiFilter, MetaculusClient
 
     from minibench import MINIBENCH_SLUG
@@ -536,7 +558,8 @@ def run(simulate_miss: bool) -> Report:
     checks = [
         ("missed questions", lambda: check_missed_questions(missed_questions(now - timedelta(hours=24), minibench_id), report)),
         ("open questions", lambda: check_open_questions(open_questions(minibench_id), now, report)),
-        ("MiniBench activity", lambda: check_minibench_activity(minibench_recently_open(minibench_id, now), report)),
+        ("MiniBench activity", lambda: check_minibench_activity(
+            minibench_recently_open(minibench_id, now), report, minibench_round_end(minibench_id), now, minibench_id)),
         ("recent runs", lambda: check_recent_success(last_successful_tournament_run(), now, report)),
         ("recent start", lambda: check_recent_start(last_started_run(recent_runs(now - timedelta(hours=2)), run_jobs, now), now, report)),
         (
