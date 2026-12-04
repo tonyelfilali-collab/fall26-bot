@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import requests
+
 import health_check
 import queue_watchdog as qw
 
@@ -241,3 +243,65 @@ def test_older_finished_run_does_not_count_as_newer(monkeypatch):
     older = [{"id": 6, "status": "completed", "created_at": _at(50)}]
     lines = _ghost_case(older, {6: [_done(5)]}, monkeypatch=monkeypatch)
     assert _red(lines)
+
+
+class FlakyGitHub(FakeGitHub):
+    """Answers the first `fails` reads with `error` (4 Dec: GitHub "Incident with Actions")."""
+
+    def __init__(self, fails, error, *args):  # type: ignore[no-untyped-def]
+        super().__init__(*args)
+        self.fails, self.error, self.reads = fails, error, 0
+
+    def get(self, url, headers=None, params=None, timeout=None):  # type: ignore[no-untyped-def]
+        self.reads += 1
+        if self.reads <= self.fails:
+            if isinstance(self.error, int):
+                error = requests.HTTPError(str(self.error))
+                error.response = SimpleNamespace(status_code=self.error)
+
+                def boom():  # type: ignore[no-untyped-def]
+                    raise error
+                return SimpleNamespace(raise_for_status=boom, json=lambda: {})
+            raise self.error
+        return super().get(url, headers, params, timeout)
+
+
+def _flaky(monkeypatch, fails, error):  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    return FlakyGitHub(fails, error, [{"id": 2, "status": "queued", "created_at": _at(9)}], {2: [NEVER_STARTED]})
+
+
+def test_github_server_error_twice_then_ok_is_retried_and_green(monkeypatch):
+    gh, waits = _flaky(monkeypatch, 2, 502), []
+    assert qw.main(NOW, gh.get, gh.post, sleep=waits.append) == [
+        "No stuck tournament run (1 queued/waiting, none over 10 min with no job started)"]
+    assert waits == [5, 15]
+
+
+def test_no_answer_is_retried_too(monkeypatch):
+    gh, waits = _flaky(monkeypatch, 1, requests.ConnectionError("reset")), []
+    assert qw.main(NOW, gh.get, gh.post, sleep=waits.append)[0].startswith("No stuck tournament run")
+    assert waits == [5]
+
+
+def test_server_error_three_times_names_the_code_and_the_call(monkeypatch):
+    gh, waits = _flaky(monkeypatch, 3, 503), []
+    try:
+        qw.main(NOW, gh.get, gh.post, sleep=waits.append)
+    except qw.GitHubReadFailed as e:
+        assert str(e) == f"HTTP 503 on actions/workflows/{qw.TOURNAMENT_WORKFLOW}/runs, 3 tries"
+    else:
+        raise AssertionError("expected GitHubReadFailed")
+    assert waits == [5, 15]
+
+
+def test_client_error_is_not_retried(monkeypatch):
+    gh, waits = _flaky(monkeypatch, 1, 404), []
+    try:
+        qw.main(NOW, gh.get, gh.post, sleep=waits.append)
+    except qw.GitHubReadFailed as e:
+        assert str(e).startswith("HTTP 404 on ") and str(e).endswith(", 1 try")
+    else:
+        raise AssertionError("expected GitHubReadFailed")
+    assert waits == []

@@ -8,6 +8,10 @@ concurrency group), lists the tournament workflow's runs that are "queued"
 or "waiting" and cancels each one that has waited more than 10 minutes with
 NO job started (no runner, no step).
 
+A GitHub read that fails with a server error (5xx), 429 or no answer is tried
+up to 3 times (waits 5 s, 15 s; 4 Dec: GitHub "Incident with Actions"); if it
+still fails, the log names the HTTP code and the call.
+
 If GitHub refuses the plain cancel (16 Nov: HTTPError on every try for 30
 minutes), it force-cancels; the log gives the HTTP codes.
 
@@ -30,6 +34,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -46,6 +51,14 @@ REFUSED_409 = "cancel failed (HTTP 409; force-cancel: HTTP 409)"
 RECENT_START = timedelta(minutes=30)
 # Newest live runs looked at for "is the queue moving" (10 min apart: ~100 min).
 RECENT_RUNS = 10
+# A read GitHub answers with a server error (5xx), 429 or no answer at all is tried again after these
+# waits (seconds). 4 Dec: an "Incident with Actions" made single reads fail, so the watchdog went red
+# though nothing was stuck that it could act on.
+RETRY_WAITS = (5, 15)
+
+
+class GitHubReadFailed(Exception):
+    """A GitHub read still failed after the retries; the text says which code and which call."""
 
 
 def _parse_time(text: str) -> datetime:
@@ -133,16 +146,33 @@ def open_alert_issue(title: str, body: str, get: Callable[..., Any], post: Calla
         return False
 
 
+def _retryable(e: Exception) -> bool:
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    if status is not None:
+        return status >= 500 or status == 429
+    return isinstance(e, (requests.ConnectionError, requests.Timeout))
+
+
 def main(now: datetime | None = None, get: Callable[..., Any] = requests.get,
-         post: Callable[..., Any] = requests.post, notify: Callable[[str, str], bool] | None = None) -> list[str]:
+         post: Callable[..., Any] = requests.post, notify: Callable[[str, str], bool] | None = None,
+         sleep: Callable[[float], None] = time.sleep) -> list[str]:
     now = now or datetime.now(timezone.utc)
     repo = os.environ["GITHUB_REPOSITORY"]
     headers = {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Accept": "application/vnd.github+json"}
 
     def api(path: str, **params: Any) -> dict:
-        response = get(f"{API}/repos/{repo}/{path}", headers=headers, params=params, timeout=30)
-        response.raise_for_status()
-        return response.json()
+        for attempt in range(len(RETRY_WAITS) + 1):
+            try:
+                response = get(f"{API}/repos/{repo}/{path}", headers=headers, params=params, timeout=30)
+                response.raise_for_status()
+                return response.json()
+            except Exception as e:
+                if attempt == len(RETRY_WAITS) or not _retryable(e):
+                    # Path and HTTP code only (run ids are already public in the log).
+                    tries = "1 try" if attempt == 0 else f"{attempt + 1} tries"
+                    raise GitHubReadFailed(f"{_failure(e)} on {path}, {tries}") from e
+                sleep(RETRY_WAITS[attempt])
+        raise AssertionError("unreachable")
 
     runs: list[dict] = []
     for status in STUCK_STATUSES:
@@ -178,6 +208,8 @@ if __name__ == "__main__":
     try:
         output = main()
         failed = any("cancel failed" in line for line in output)
+    except GitHubReadFailed as e:
+        output, failed = [f"Queue watchdog could not run (GitHub read failed: {e})"], True
     except Exception as e:
         output, failed = [f"Queue watchdog could not run ({type(e).__name__})"], True
     text = "\n".join(output)
