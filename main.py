@@ -6,7 +6,7 @@ import logging
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import dotenv
 
@@ -101,10 +101,15 @@ from answer_parsing import (
     parse_percentile_answer,
 )
 from distributions import (
+    FALLBACK_WEIGHTS,
     STEP8_PERCENTILES,
+    UNIFORM_WEIGHT,
     combine_numeric,
     median_multiple_choice,
     pchip_distribution,
+    widen_binary,
+    widen_multiple_choice,
+    widened_weight,
 )
 from free_news import collect_free_news, count_asknews_articles, format_articles
 from llm_throttle import answered_models
@@ -133,7 +138,7 @@ from markets import to_records as market_records
 from minibench import current_minibench_id, minibench_active
 from real_regression import load_questions as load_regression_questions
 from real_regression import reading_table
-from replay import REPLAY_RESEARCH, ReplayLlm, _RecordedAnswer
+from replay import REPLAY_RESEARCH, ReplayLlm, _RecordedAnswer, big_discrete_question
 from replay import current_question as replay_question
 from followup import FOLLOWUP_ENABLED, MIN_MINUTES_TO_CLOSE, run_followup, with_followup
 from followup import disagreement as followup_disagreement
@@ -194,6 +199,35 @@ def pick_test_questions(
         of_type = [q for q in questions if q.question_type == question_type]
         picked.extend(of_type[:TEST_QUESTIONS_PER_TYPE])
     return picked
+
+
+def big_discrete_dry_run(template_bot: Any) -> tuple[list, str]:  # type: ignore[type-arg]
+    """
+    Replay lineup only (the Tier B gate, architect 6 Dec): the 301-outcome
+    discrete question 46914 (missed on 4 Dec) through the whole pipeline with
+    the narrow recorded reply, never submitted. Green only if it built a final
+    forecast WITHOUT the safety net (the CDF step floor did the job).
+    """
+    question = big_discrete_question()
+    submit, keep = template_bot.submit_forecasts, template_bot.keep_records
+    template_bot.submit_forecasts, template_bot.keep_records = False, True
+    try:
+        reports = asyncio.run(template_bot.forecast_questions([question], return_exceptions=True))
+    finally:
+        template_bot.submit_forecasts, template_bot.keep_records = submit, keep
+    record = next(
+        (r for r in reversed(template_bot.__dict__.get("kept_records", []))
+         if r.get("question", {}).get("id_of_post") == question.id_of_post),
+        {},
+    )
+    label = "Big discrete (301 outcomes, narrow, dry run)"
+    if any(isinstance(r, BaseException) for r in reports) or record.get("final_forecast") is None:
+        reports.append(RuntimeError("big discrete dry run: no final forecast"))
+        return reports, f"{label}: FAILED, no final forecast"
+    if record.get("validation_fallback"):
+        reports.append(RuntimeError("big discrete dry run: needed the validation fallback"))
+        return reports, f"{label}: FAILED, needed the validation fallback"
+    return reports, f"{label}: forecast built, step floor ok, not submitted"
 
 
 def _http_status_note(error: BaseException) -> str:
@@ -687,12 +721,28 @@ class FallBot2026(ForecastBot):
         """The live combine and checks. combine_only: the forecasts to combine
         (aggregation mode); the free shadow variants always use every forecast."""
         combined = predictions if combine_only is None else combine_only
+
+        def final(build: Callable[[], Any], widen: Callable[[float], Any]) -> Any:
+            # The never-miss safety net on the last combine only: a Claude-only
+            # combine that fails in any way still falls back to every forecast first.
+            if combine_only is None:
+                return self._with_validation_fallback(question, build, widen)
+            try:
+                return build()
+            except NoValidForecast:
+                raise
+            except Exception as e:
+                raise NoValidForecast(f"combine could not be built ({type(e).__name__})") from e
+
         # Safety checks on the final forecast (forecast_safety.py, PLAN.md Step 4).
         if isinstance(question, BinaryQuestion):
             # Step 10: free shadow variants, saved but never submitted.
             self._record_for(question)["shadow"] = zero_cost_shadows(predictions)  # type: ignore[arg-type]
             # Median, stretch (off), [market blend], extreme check, clip 2-98%.
-            return adjust_binary(combined)  # type: ignore[arg-type]
+            return final(
+                lambda: adjust_binary(combined),  # type: ignore[arg-type]
+                lambda weight: widen_binary(combined, weight),  # type: ignore[arg-type]
+            )
         if isinstance(question, MultipleChoiceQuestion):
             # Step 10: free shadow variants, saved but never submitted.
             record = self._record_for(question)
@@ -708,7 +758,10 @@ class FallBot2026(ForecastBot):
                 )
             )
             # Step 8: median per option, renormalise, 1% floor, renormalise.
-            return median_multiple_choice(combined)  # type: ignore[arg-type]
+            return final(
+                lambda: median_multiple_choice(combined),  # type: ignore[arg-type]
+                lambda weight: widen_multiple_choice(combined, weight),  # type: ignore[arg-type]
+            )
         if isinstance(question, NumericQuestion):
             # Unit check: drop models still over 10x away from the current
             # value, unless every model is (then the value is probably wrong).
@@ -723,18 +776,45 @@ class FallBot2026(ForecastBot):
                 raise NoValidForecast("every chosen forecast was dropped by the unit check")
             # Step 8: pointwise median of the models' CDFs, then 95% of it with
             # 5% uniform over the question's range; then the Step 4 checks.
-            aggregated = combine_numeric(combined, question)  # type: ignore[arg-type]
+            def checked_combine(weight: float = UNIFORM_WEIGHT) -> NumericDistribution:
+                aggregated = combine_numeric(combined, question, weight)  # type: ignore[arg-type]
+                problems = distribution_problems(aggregated, question)
+                if problems:
+                    raise NoValidForecast(
+                        f"combined distribution broke the platform rules ({'; '.join(problems)})"
+                    )
+                return aggregated
+
+            aggregated = final(checked_combine, lambda weight: checked_combine(widened_weight(weight)))
             # Step 10: free shadow variants, saved but never submitted.
             self._record_for(question)["shadow"] = to_jsonable(
                 numeric_shadows(predictions, question)
             )
-            problems = distribution_problems(aggregated, question)
-            if problems:
-                raise NoValidForecast(
-                    f"combined distribution broke the platform rules ({'; '.join(problems)})"
-                )
             return aggregated
         return await super()._aggregate_predictions(predictions, question)
+
+    def _with_validation_fallback(
+        self, question: MetaculusQuestion, build: Callable[[], Any], widen: Callable[[float], Any]
+    ) -> Any:
+        """
+        Never-miss safety net (architect, 6 Dec; 46914 missed on 4 Dec): if
+        building or validating a forecast raises, build it again with a wider
+        uniform mix (FALLBACK_WEIGHTS: 5%, then 20%). The public log says
+        "validation fallback" only; the share used goes in the private log.
+        If every widened build fails too, the first error is raised.
+        """
+        try:
+            return build()
+        except Exception as error:
+            for weight in FALLBACK_WEIGHTS:
+                try:
+                    result = widen(weight)
+                except Exception:
+                    continue
+                logger.warning(f"Question {question.id_of_post}: validation fallback")
+                self._record_for(question).setdefault("validation_fallback", []).append(weight)
+                return result
+            raise error
 
     def _drop_unit_flagged(self, question: MetaculusQuestion, predictions: list) -> list:  # type: ignore[type-arg]
         flagged_ids = self.__dict__.get("_unit_flagged", {})
@@ -2414,13 +2494,18 @@ class FallBot2026(ForecastBot):
             )
         if outside:
             raise NoValidForecast("every parsed value is outside the question's range, twice")
-        # Step 8: this model's CDF via PCHIP through its percentiles.
-        distribution = pchip_distribution(percentile_list, question)
-        problems = distribution_problems(distribution, question)
-        if problems:
-            raise NoValidForecast(
-                f"distribution broke the platform rules ({'; '.join(problems)})"
-            )
+        # Step 8: this model's CDF via PCHIP through its percentiles
+        # (the safety net widens it if it can't be built or breaks the rules).
+        def checked_pchip(widen: float = 0.0) -> NumericDistribution:
+            built = pchip_distribution(percentile_list, question, widen)
+            problems = distribution_problems(built, question)
+            if problems:
+                raise NoValidForecast(
+                    f"distribution broke the platform rules ({'; '.join(problems)})"
+                )
+            return built
+
+        distribution = self._with_validation_fallback(question, checked_pchip, checked_pchip)
         if off:
             # Still over 10x away from the current value: decided when combining.
             # Keep the object itself so its id can't be reused by another one.
@@ -3115,6 +3200,14 @@ if __name__ == "__main__":
             finally:
                 template_bot.question_key_suffix = suffix
                 template_bot.forecasting_seasonal = True
+        if lineup.name == "replay" and not args.one_binary:
+            big_reports, big_line = big_discrete_dry_run(template_bot)
+            forecast_reports += big_reports
+            print(big_line)
+            summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+            if summary_path:
+                with open(summary_path, "a", encoding="utf-8") as f:
+                    f.write(f"**{big_line}**\n\n")
         if args.rehearsal == "retry-run":
             spend = lineup.planner.spend
             paid, replies = spend.paid_calls - first[0], ReplayLlm.calls - first[1]

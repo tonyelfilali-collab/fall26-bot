@@ -10,10 +10,17 @@ submit), with 0 model calls and 0 AskNews calls.
   mistake), so the "put reversed percentiles right" fix is exercised: break
   that fix and replay goes red.
 - Research is frozen: a fixed text, no searches.
+- A question with more than 201 CDF points (a big discrete question, like
+  46914, missed on 4 Dec) gets a NARROW reply, so its flat tails test the
+  CDF step floor (distributions.floor_cdf_steps). The replay lineup also
+  forecasts that 301-outcome question from tests/fixtures (dry run, never
+  submitted): see BIG_DISCRETE_FIXTURE.
 """
 from __future__ import annotations
 
 import contextvars
+import json
+from pathlib import Path
 from typing import Any
 
 import litellm
@@ -32,6 +39,10 @@ REPLAY_MODEL = "replay/recorded"
 REPLAY_RESEARCH = "Replay research (frozen): no searches were made."
 STEP8_HEIGHTS = ("2.5", "5", "10", "25", "50", "75", "90", "95", "97.5")
 _POSITIONS = (0.05, 0.08, 0.12, 0.25, 0.40, 0.55, 0.70, 0.78, 0.85)
+# Big discrete questions: a tight forecast near the middle (46914: 2.95-3.19 pp of 1.75-4.75).
+_NARROW_POSITIONS = (0.400, 0.410, 0.418, 0.426, 0.433, 0.440, 0.448, 0.456, 0.480)
+BIG_DISCRETE_CDF_SIZE = 201
+BIG_DISCRETE_FIXTURE = Path(__file__).parent / "tests" / "fixtures" / "big_discrete_46914.json"
 
 # The question being forecast in the current asyncio task (set by main.py).
 current_question: contextvars.ContextVar[Any] = contextvars.ContextVar("replay_question", default=None)
@@ -50,15 +61,23 @@ def recorded_reply(question: Any) -> str:
     if isinstance(question, NumericQuestion) and not isinstance(question, DateQuestion):
         lower = question.nominal_lower_bound if question.nominal_lower_bound is not None else question.lower_bound
         upper = question.nominal_upper_bound if question.nominal_upper_bound is not None else question.upper_bound
-        values = [lower + (upper - lower) * p for p in _POSITIONS]
+        positions = _NARROW_POSITIONS if (question.cdf_size or 0) > BIG_DISCRETE_CDF_SIZE else _POSITIONS
+        values = [lower + (upper - lower) * p for p in positions]
         if question.zero_point is not None and lower > question.zero_point:
-            values = [lower * (upper / lower) ** p for p in _POSITIONS]
+            values = [lower * (upper / lower) ** p for p in positions]
         pairs = list(zip(STEP8_HEIGHTS, values))
         if question.question_type == "numeric":
             # Reversed on purpose: highest value first.
             pairs = list(zip(STEP8_HEIGHTS, reversed(values)))
         return "Replayed reasoning.\n" + "\n".join(f"Percentile {h}: {v:.6f}" for h, v in pairs)
     raise ValueError(f"No recorded reply for {type(question).__name__}")
+
+
+def big_discrete_question() -> Any:
+    """The 301-outcome discrete question 46914 (4 Dec), from its saved shape."""
+    from real_regression import build_question
+
+    return build_question(json.loads(BIG_DISCRETE_FIXTURE.read_text()))
 
 
 class ReplayLlm(GeneralLlm):
