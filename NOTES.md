@@ -943,6 +943,11 @@ parser quota, and half of each free-model Test Bot run (OpenRouter ~50/day).
   closed bounds, slightly different for open ones) is applied once more when submitting.
   Combining on the declared CDFs (not re-standardised copies) avoids stacking that 1% blur
   several times.
+- **Big discrete (over 201 CDF points, 6 Dec):** the library checks a 5e-05 step but its
+  standardising only guarantees 0.01 / (points - 1); `floor_cdf_steps` mixes in the smallest
+  uniform share that passes (46914 missed on 4 Dec). **Safety net (every type):** a forecast that
+  can't be built or validated is rebuilt with 5%, then 20% uniform and submitted; the public log
+  says "validation fallback" only.
 - **Multiple choice:** median per option → renormalise → every option at least 1% → the extra
   comes from the other options in proportion (`floor_probabilities`). Note: the library itself
   clamps options to 1% and renormalises whenever an option list is built, which leaves them just

@@ -1,0 +1,15 @@
+{
+ "cdf_size": 302,
+ "id_of_post": 46914,
+ "id_of_question": 47168,
+ "lower_bound": 1.745,
+ "nominal_lower_bound": 1.75,
+ "nominal_upper_bound": 4.75,
+ "open_lower_bound": true,
+ "open_upper_bound": true,
+ "question_text": "What will be the ending value of the ICE BofA US High Yield Option-Adjusted Spread for these biweekly periods of Q4 2026? (Dec 7 - Dec 18 (wider range))",
+ "question_type": "discrete",
+ "unit_of_measure": "pp",
+ "upper_bound": 4.755,
+ "zero_point": null
+}
