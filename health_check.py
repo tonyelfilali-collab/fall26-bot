@@ -519,6 +519,19 @@ def check_stretch(status: dict | None, report: Report) -> None:
     (report.warnings if warn else report.ok).append(line)
 
 
+def add_coverage(report: Report, load=None) -> None:  # type: ignore[no-untyped-def]
+    """Mondays: numeric/discrete 10-90% coverage on Claude-era resolved questions
+    (numeric_coverage.py, written by the Scoreboard; architect, 6 Dec). Never red."""
+    import numeric_coverage
+
+    try:
+        status = load() if load else GitHubFileStore(
+            DATA_REPO, numeric_coverage.STATUS_PATH, os.environ["DATA_REPO_TOKEN"]).load()
+        report.standings.append("- " + numeric_coverage.health_line(status))
+    except Exception as e:
+        report.standings.append(f"- Numeric/discrete 10-90% coverage: unavailable ({type(e).__name__})")
+
+
 def add_standings(now: datetime, minibench_id: int | str, report: Report, store=None, get=None) -> None:
     """Mondays: our Fall and MiniBench standing (standings.py). Fails soft:
     one line "standings: unavailable", never red."""
@@ -583,6 +596,7 @@ def run(simulate_miss: bool) -> Report:
             report.red.append(f"Could not run the {name} check ({type(e).__name__})")
     if standings.is_monday(now.date()):
         add_standings(now, minibench_id, report)
+        add_coverage(report)
     if simulate_miss:
         report.red.append("SIMULATED: seasonal question 0 closes in 30 min without our forecast")
     return report

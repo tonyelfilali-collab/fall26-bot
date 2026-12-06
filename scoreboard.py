@@ -499,6 +499,7 @@ def main() -> None:
     private = f"\n**Per model and binary subsets (private):**\n\n{per_model_markdown(score_models(records, resolution_of))}\n"
     private += claude_first_check(records, resolution_of, token)
     private += stretch_check(records, resolution_of, token)
+    coverage_check(records, resolution_of, token)
     save_markdown(f"scoreboard/{stamp}.md", report + private, token, f"Scoreboard {stamp}")
 
 
@@ -556,6 +557,26 @@ def stretch_check(records: list[dict], resolution_of, token: str) -> str:  # typ
         print(f"Stretch monitor: status not saved ({type(e).__name__})")
     print(stretch_monitor.health_line(status)[0])
     return "\n" + stretch_monitor.markdown(result) + "\n"
+
+
+def coverage_check(records: list[dict], resolution_of, token: str) -> None:  # type: ignore[no-untyped-def]
+    """Numeric/discrete 10-90% coverage (numeric_coverage.py; architect, 6 Dec), saved
+    to fall26-data status/numeric_coverage.json for the Monday health line. Fails soft."""
+    import numeric_coverage
+
+    try:
+        status = {**numeric_coverage.result(numeric_coverage.rows(records, resolution_of)),
+                  "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        body = {"message": f"Numeric coverage {status['checked_at'][:10]}",
+                "content": base64.b64encode(json.dumps(status, indent=2, sort_keys=True).encode()).decode()}
+        try:
+            body["sha"] = _github(f"contents/{numeric_coverage.STATUS_PATH}", token)["sha"]
+        except requests.HTTPError:
+            pass
+        _github(f"contents/{numeric_coverage.STATUS_PATH}", token, method="PUT", body=body)
+        print(numeric_coverage.health_line(status))
+    except Exception as e:
+        print(f"Numeric coverage: could not be checked ({type(e).__name__})")
 
 
 if __name__ == "__main__":
