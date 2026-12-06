@@ -133,9 +133,14 @@ def test_claude_days_lines():
     assert lines[2] == "| 2026-10-15 | $0.0000 |" and lines[8] == "| 2026-10-21 | $3.0000 |"
     assert lines[9] == "| last 7 days | $15.7500 |"
     assert lines[-1] == "Cycle total (since 2026-10-18): $6.7500 of $170.00"
-    ledger["cycles"]["2026-10-18"] = 7.0
+    # 6 Dec: the ledger keeps only the last days, so the cycle field (what the bot paces on) is the total.
+    ledger["cycles"]["2026-10-18"] = 130.69
     changed = claude_health.claude_days_lines(ledger, date(2026, 10, 21), date(2026, 10, 18), 170.0)
-    assert "(ledger cycle field: $7.0000)" in changed[-1]
+    assert changed[-1] == "Cycle total (since 2026-10-18): $130.6900 of $170.00"
+    # No cycle field: the kept days' sum, labelled.
+    del ledger["cycles"]
+    missing = claude_health.claude_days_lines(ledger, date(2026, 10, 21), date(2026, 10, 18), 170.0)
+    assert missing[-1] == "Cycle total (since 2026-10-18): $6.7500 of $170.00 (no ledger cycle field: sum of the kept days)"
     assert "n/a" in claude_health.claude_days_lines({}, date(2026, 10, 21), None, 170.0)[-1]
 
 

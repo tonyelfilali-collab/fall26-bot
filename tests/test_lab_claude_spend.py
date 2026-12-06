@@ -83,6 +83,7 @@ def test_health_pacing_line_includes_the_lab():
     lines = claude_health.claude_days_lines(ledger, now.date(), RESET, 170.0, reset=RESET, now=now,
                                             lab={"cycles": {"2026-10-14": 11.5}})
     assert any("Replay lab Claude $ this cycle: $11.5000" in line for line in lines)
+    assert "Cycle total (since 2026-10-14): $51.5000 of $170.00 (live ledger $40.0000 + Replay lab $11.5000)" in lines
     assert any(line.startswith("Pacing:") and "cycle spent $51.50" in line for line in lines)
 
 
