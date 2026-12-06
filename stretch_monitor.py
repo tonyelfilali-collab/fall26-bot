@@ -27,6 +27,9 @@ GRID = (1.0, 1.2, 1.5)
 SHADOWS = {1.2: "stretch-1.2", 1.5: "stretch-1.5"}
 REPORT_AT = 30
 STATUS_PATH = "status/stretch_monitor.json"
+# Reported to the architect on 6 Dec (57 questions): stretch stays OFF, final.
+# The health line no longer warns "report due".
+DECIDED = "stretch stays OFF (architect, 6 Dec, final)"
 
 
 def rows(records: Iterable[dict], resolution_of: Callable[[Any], str | None],
@@ -100,6 +103,8 @@ def health_line(status: dict | None) -> tuple[str, bool]:
         return "Stretch monitor: not checked yet (the Scoreboard writes it)", False
     n = status.get("questions", 0)
     checked = str(status.get("checked_at", ""))[:10]
+    if DECIDED:
+        return f"Stretch monitor: {n} agent-era binary questions resolved; reported, {DECIDED} (checked {checked})", False
     if n >= REPORT_AT:
         return (f"Stretch monitor: {n} agent-era binary questions resolved (report at {REPORT_AT}): "
                 f"report due: tell the architect (checked {checked})"), True

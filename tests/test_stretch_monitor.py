@@ -58,7 +58,8 @@ def test_empty_and_report_due():
     assert stretch_monitor.result(table)["report_due"] is True
 
 
-def test_health_line_counts_only_and_warns_at_30():
+def test_health_line_counts_only_and_warns_at_30(monkeypatch):
+    monkeypatch.setattr(stretch_monitor, "DECIDED", "")  # before the 6 Dec decision
     line, warn = stretch_monitor.health_line({"questions": 12, "checked_at": "2026-11-16T14:00:00+00:00",
                                               "applied_gain": {"1.2": 0.0123}})
     assert line == "Stretch monitor: 12 of 30 agent-era binary questions resolved (checked 2026-11-16)" and not warn
@@ -69,6 +70,12 @@ def test_health_line_counts_only_and_warns_at_30():
     report = health_check.Report()
     health_check.check_stretch({"questions": 31, "checked_at": "2026-11-30"}, report)
     assert len(report.warnings) == 1
+
+
+def test_health_line_quiet_after_the_final_decision():
+    line, warn = stretch_monitor.health_line({"questions": 57, "checked_at": "2026-11-30T14:00:00+00:00",
+                                              "applied_gain": {"1.2": 0.0123}})
+    assert not warn and "stays OFF" in line and "0.0123" not in line
 
 
 def test_markdown():
