@@ -271,21 +271,27 @@ def claude_days_lines(ledger: dict, today: date, cycle: date | None, budget: flo
     if cycle is None:
         lines.append("Cycle total: n/a (billing cycle reset date not set)")
         return lines
-    total = sum(v for d, v in days.items() if cycle.isoformat() <= d <= today.isoformat())
-    line = f"Cycle total (since {cycle.isoformat()}): ${total:.4f} of ${budget:.2f}"
+    # The ledger's `days` keeps only the last few days (6 Dec: the sum showed $68.94 while the cycle was
+    # $130.69), so the cycle total is the ledger's cycle field, as the bot paces on it; the kept days'
+    # sum only when that field is missing.
     saved = (ledger.get("cycles") or {}).get(cycle.isoformat())
-    if saved is not None and abs(float(saved) - total) > TOTALS_TOLERANCE:
-        line += f" (ledger cycle field: ${float(saved):.4f})"
-    lines.append(line)
+    live = float(saved) if saved is not None else sum(
+        v for d, v in days.items() if cycle.isoformat() <= d <= today.isoformat())
     # The Replay lab's Claude spend (status/claude_lab_spend.json, 14 Nov): the bot counts it too.
     lab_spent = float(((lab or {}).get("cycles") or {}).get(cycle.isoformat(), 0.0))
+    spent = live + lab_spent
+    line = f"Cycle total (since {cycle.isoformat()}): ${spent:.4f} of ${budget:.2f}"
+    if saved is None:
+        line += " (no ledger cycle field: sum of the kept days)"
+    elif lab_spent:
+        line += f" (live ledger ${live:.4f} + Replay lab ${lab_spent:.4f})"
+    lines.append(line)
     if lab_spent:
         lines.append(f"Replay lab Claude $ this cycle: ${lab_spent:.4f} (counted in the cycle spend and pacing)")
     if reset is not None:
         from frontier import cycle_end, pace_line, pace_mode
 
-        # The bot paces on the ledger's cycle field + the lab's (frontier.ClaudeBudget.pacing).
-        spent = (float(saved) if saved is not None else total) + lab_spent
+        # The same figure the bot paces on: the ledger's cycle field + the lab's (frontier.ClaudeBudget.pacing).
         mark = pace_line(budget, cycle, cycle_end(cycle, reset), now or datetime.now(timezone.utc))
         lines.append(f"Pacing: {pace_mode(spent, mark)}; cycle spent ${spent:.2f}; line ${mark:.2f}; gap ${spent - mark:+.2f}")
     return lines
