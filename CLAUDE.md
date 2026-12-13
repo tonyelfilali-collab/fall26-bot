@@ -14,6 +14,9 @@ The owner is a novice: an architect plans, the owner relays. Explain everything 
   never turn on auto-reload or top-up (Anthropic or OpenRouter). No Metaculus credits this season.
 - Anthropic (architect, 21 Oct): Claude models via `ANTHROPIC_API_KEY` (Console org, workspace
   "fall26-bot", no card, no auto-reload) are allowed, within the frontier caps (#140): `CLAUDE_BUDGET_PER_CYCLE`
+  (LAST CYCLE, architect 13 Dec: from 18 Dec the budget is `CLAUDE_LAST_CYCLE_BUDGET` = Tony's confirmed grant
+  (expected $100, new plan) and the pacing line runs 18 Dec -> 7 Jan 00:00 UTC (season end), so the last 48 hours are
+  5-6 Jan; day cap, per-question caps, step-downs and pacing steps unchanged)
   ($200 per cycle (architect, 15 Nov; was $170); cycles run 18th 00:00 UTC -> 18th (architect, 16 Nov: old credit $39.58 left, expires 18 Nov 00:00 UTC; new $200 granted 15 Nov, expires 18 Dec 00:00 UTC; auto-reload stays OFF)), $25 per UTC day with two seasonal agents (architect, 20 Nov: was $20, so 3 seasonal questions' worst case fits at once; $15 with one; 17 Nov: in the last 48 hours of a cycle the day cap is max($25, today's Claude spend + the cycle's dollars left), MiniBench limit = max($12.50, that spend + dollars left minus one seasonal reservation)), MiniBench Claude only while the day's Claude spend
   (running calls included) is under an explicit $12.50 with two agents (20 Nov; not cap minus reservation, so MiniBench can't use the extra $5); with one agent the day cap minus one seasonal question's reservation ($10.40 with Fable; 3 Nov, was $9); the MiniBench agent only under $5 of MiniBench's own day spend and $10 of the whole day's
   (burst days, 2-3 Nov; plain Opus after; 16 Nov: not in the last 48 hours of a cycle, where the agent + Opus + Fable run until the MiniBench day limit), $1.50 per seasonal question, $0.60 per MiniBench question
