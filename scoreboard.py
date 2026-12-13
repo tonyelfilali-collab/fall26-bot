@@ -566,6 +566,8 @@ def coverage_check(records: list[dict], resolution_of, token: str) -> None:  # t
 
     try:
         status = {**numeric_coverage.result(numeric_coverage.rows(records, resolution_of)),
+                  # Architect, 13 Dec: outcomes past an open bound (private; the health line ignores it).
+                  "open_bound": numeric_coverage.open_bound_rows(records, resolution_of),
                   "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         body = {"message": f"Numeric coverage {status['checked_at'][:10]}",
                 "content": base64.b64encode(json.dumps(status, indent=2, sort_keys=True).encode()).decode()}
@@ -575,6 +577,7 @@ def coverage_check(records: list[dict], resolution_of, token: str) -> None:  # t
             pass
         _github(f"contents/{numeric_coverage.STATUS_PATH}", token, method="PUT", body=body)
         print(numeric_coverage.health_line(status))
+        print(f"Open bound: {status['open_bound']['outside']} of {status['open_bound']['questions']} resolved past it")
     except Exception as e:
         print(f"Numeric coverage: could not be checked ({type(e).__name__})")
 
