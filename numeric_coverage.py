@@ -43,6 +43,50 @@ def rows(records: Iterable[dict], resolution_of: Callable[[Any], str | None]) ->
     return out
 
 
+def _beyond(question: dict, resolution: str) -> str | None:
+    """'below' / 'above' when the outcome fell past an OPEN bound, else None."""
+    side = {"below_lower_bound": "below", "above_upper_bound": "above"}.get(str(resolution))
+    if side is None:
+        try:
+            x = float(resolution)
+            side = ("below" if x < float(question["lower_bound"]) else
+                    "above" if x > float(question["upper_bound"]) else None)
+        except (TypeError, ValueError, KeyError):
+            return None
+    if side is None or not question.get(f"open_{'lower' if side == 'below' else 'upper'}_bound"):
+        return None
+    return side
+
+
+def open_bound_rows(records: Iterable[dict], resolution_of: Callable[[Any], str | None]) -> dict:
+    """Architect, 13 Dec: Claude-era resolved numeric/discrete questions with an open bound,
+    and the ones that resolved past it with our submitted mass beyond it and our log score.
+    Private (status JSON only; the public health line does not show it)."""
+    from scoreboard import numeric_score, period_of
+
+    questions, items = 0, []
+    for record in records:
+        question = record.get("question") or {}
+        if question.get("question_type") not in TYPES or period_of(record.get("started_at")) != "since":
+            continue
+        if not (question.get("open_lower_bound") or question.get("open_upper_bound")):
+            continue
+        resolution = resolution_of(question.get("id_of_post"))
+        if not resolution or str(resolution).lower() in ("annulled", "ambiguous"):
+            continue
+        questions += 1
+        side = _beyond(question, str(resolution))
+        points = (record.get("final_forecast") or {}).get("declared_percentiles") or []
+        if side is None or len(points) < 2:
+            continue
+        mass = points[0]["percentile"] if side == "below" else 1 - points[-1]["percentile"]
+        score = numeric_score(record["final_forecast"], {"below": "below_lower_bound", "above": "above_upper_bound"}[side])
+        items.append({"post": question.get("id_of_post"), "type": question.get("question_type"), "side": side,
+                      "seasonal": bool(record.get("seasonal")), "mass": round(mass, 4),
+                      "log_score": None if score is None else round(score, 3)})
+    return {"questions": questions, "outside": len(items), "items": sorted(items, key=lambda i: i["mass"])}
+
+
 def _counts(items: list[dict]) -> dict:
     n = len(items)
     counts = {key: sum(r["where"] == key for r in items) for key in ("below", "inside", "above")}

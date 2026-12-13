@@ -41,3 +41,43 @@ def test_monday_health_adds_the_line_and_never_goes_red():
     assert report.standings[0].startswith("- Numeric/discrete 10-90% coverage (Claude era): not checked yet")
     assert report.standings[1] == "- Numeric/discrete 10-90% coverage: unavailable (RuntimeError)"
     assert report.red == [] and report.warnings == []
+
+
+# ---------------------------------------------------------------- open bounds (architect, 13 Dec)
+
+
+def _bounded(post, resolution_value, lo_open=False, hi_open=True, kind="numeric", first=0.01, last=0.995,
+             started="2026-11-20T10:00:00+00:00"):  # type: ignore[no-untyped-def]
+    record = {"question": {"id_of_post": str(post), "question_type": kind, "lower_bound": 0.0, "upper_bound": 30.5,
+                           "open_lower_bound": lo_open, "open_upper_bound": hi_open},
+              "started_at": started, "submitted": True, "seasonal": True,
+              "final_forecast": {"declared_percentiles": [{"value": 0.0, "percentile": first},
+                                                          {"value": 15.0, "percentile": 0.5},
+                                                          {"value": 30.5, "percentile": last}]}}
+    return record, resolution_value
+
+
+def test_open_bound_rows_counts_only_past_an_open_bound():
+    import math
+
+    import numeric_coverage as nc
+
+    pairs = [_bounded(1, "above_upper_bound"),                       # past the open upper bound: counted
+             _bounded(2, "31.2"),                                    # a number past it: counted
+             _bounded(3, "-2", lo_open=False),                       # past a CLOSED lower bound: not counted
+             _bounded(4, "12"),                                      # inside
+             _bounded(5, "below_lower_bound", lo_open=True, first=0.03),  # past the open lower bound
+             _bounded(6, "40", hi_open=False),                       # closed bounds only: not a question here
+             _bounded(7, "above_upper_bound", started="2026-10-01T00:00:00+00:00"),  # Flash era
+             _bounded(8, None)]                                      # unresolved
+    records = [r for r, _ in pairs]
+    resolution = {str(i): v for i, (_, v) in enumerate(pairs, start=1)}
+    out = nc.open_bound_rows(records, resolution.get)
+    assert out["questions"] == 4 + 1 - 0  # posts 1-5 have an open bound and resolved
+    assert out["outside"] == 3
+    by = {i["post"]: i for i in out["items"]}
+    assert set(by) == {"1", "2", "5"}
+    assert by["1"]["side"] == "above" and math.isclose(by["1"]["mass"], 0.005)
+    assert math.isclose(by["1"]["log_score"], round(math.log(0.005), 3))
+    assert by["5"]["side"] == "below" and math.isclose(by["5"]["mass"], 0.03)
+    assert [i["post"] for i in out["items"]][:2] in (["1", "2"], ["2", "1"])  # smallest mass first
