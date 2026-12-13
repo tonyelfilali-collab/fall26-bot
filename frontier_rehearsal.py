@@ -24,6 +24,10 @@ X. Aggregation claude_first (aggregation.py; built OFF, set for the phase only):
    not combined); MiniBench 1 Claude + Flash x2 -> every forecast, as now.
 Y. claude_first with two seasonal agents: seasonal agent + agent2 only; MiniBench
    agent + plain Opus only. A (the live default, "all"): every forecast combined.
+LC1-LC5 (architect, 13 Dec). The last cycle (from 18 Dec: budget = the confirmed grant,
+   pacing line to 7 Jan 00:00 UTC): on the line full; line + $15 / + $25 the usual
+   paced steps; 3 Jan with $10 left the $12 step-down; 5 Jan (last 48 h) full, day cap
+   max($25, today's spend + the dollars left).
 R. A burst of 40 MiniBench questions on a Claude day at $8: MiniBench stops
    using Claude at $9 (reservations included); a seasonal question in the same
    run still gets both Opus slots; the day stays under $15.
@@ -149,6 +153,25 @@ def _paced(over: float) -> ClaudeBudget:
     today = datetime.now(timezone.utc).date()
     claude = ClaudeBudget(MemoryStore({"days": {}}), BUDGET, today, today=today)
     claude.cycles[claude.cycle.isoformat()] = claude.pacing()[2] + over
+    return claude
+
+
+class _OnDay(ClaudeBudget):
+    """A Claude ledger on a simulated UTC day (noon): pacing reads the same clock as the
+    last-48-hours rule (ClaudeBudget._now). Rehearsal only; the live code is unchanged."""
+
+    def pacing(self, now: datetime | None = None) -> Any:
+        return super().pacing(now or self._now())
+
+
+def _last_cycle(day: date, spent: float, today_spent: float = 0.0) -> ClaudeBudget:
+    """The last cycle (architect, 13 Dec: from 18 Dec, its own budget, the line to 7 Jan
+    00:00 UTC) with the live reset date, on `day` at noon, `spent` dollars this cycle."""
+    claude = _OnDay(MemoryStore({"days": {}}), bot_config.CLAUDE_BUDGET_PER_CYCLE,
+                    frontier.reset_date(bot_config.CLAUDE_CYCLE_RESET_DATE), today=day)
+    claude.cycles[claude.cycle.isoformat()] = spent
+    if today_spent:
+        claude.days[utc_day()] = today_spent
     return claude
 
 
@@ -567,6 +590,14 @@ def run() -> dict:
         agent_phase("S", 90000, _budget(), RecordedAnthropic("full"), seasonal_agents=2)
         agent_phase("U1", 76000, _paced(15.0), RecordedAnthropic("full"), seasonal_agents=2)
         agent_phase("U2", 75000, _paced(25.0), RecordedAnthropic("full"), seasonal_agents=2)
+        # LC1-LC5 (architect, 13 Dec): the last cycle, live lineup (two seasonal agents, Fable,
+        # seasonal plain Opus). Budget = the confirmed grant; the line runs 18 Dec -> 7 Jan.
+        last = bot_config.CLAUDE_LAST_CYCLE_BUDGET
+        agent_phase("LC1", 56000, _last_cycle(date(2026, 12, 28), last * 10.5 / 20), RecordedAnthropic("full"), (), 2, None, True, True)
+        agent_phase("LC2", 55000, _last_cycle(date(2026, 12, 28), last * 10.5 / 20 + 15.0), RecordedAnthropic("full"), (), 2, None, True, True)
+        agent_phase("LC3", 54000, _last_cycle(date(2026, 12, 28), last * 10.5 / 20 + 25.0), RecordedAnthropic("full"), (), 2, None, True, True)
+        agent_phase("LC4", 53000, _last_cycle(date(2027, 1, 3), last - 10.0), RecordedAnthropic("full"), (), 2, None, True, True)
+        agent_phase("LC5", 52000, _last_cycle(date(2027, 1, 5), last - 10.0, today_spent=20.0), RecordedAnthropic("full"), (), 2, None, True, True)
         # V (2 Nov): 60 MiniBench questions as they come on a burst day (2 per live run,
         # 30 runs, one Claude ledger), then a run with one seasonal question.
         claude, fake, infos_v = _budget(), RecordedAnthropic("full"), []
@@ -843,6 +874,42 @@ def fable_checks(out: dict, infos: Any) -> list[tuple[str, bool]]:
     ]
 
 
+def last_cycle_checks(out: dict, infos: Any) -> list[tuple[str, bool]]:
+    """LC1-LC5 (architect, 13 Dec): the last cycle's budget and pacing line (18 Dec -> 7 Jan)."""
+    last = bot_config.CLAUDE_LAST_CYCLE_BUDGET
+
+    def planner(phase: str) -> Any:
+        return out[phase]["planner"]
+
+    def full_seasonal(phase: str) -> bool:
+        return all(i["agent"] == 1 and i["agent2"] == 1 and i["fable"] == 1 and i["submitted"] for i in infos(phase, True))
+
+    lc5 = planner("LC5").claude
+    return [
+        (f"LC1: 28 Dec noon, ${last * 10.5 / 20:.2f} spent = the line (${last:.0f} x 10.5 of 20 days): budget ${planner('LC1').claude.budget:.2f}, "
+         f"pace {planner('LC1').pace}; seasonal agent + agent2 + Fable + plain Opus; MiniBench with the agent",
+         planner("LC1").claude.budget == last and planner("LC1").pace == "full" and planner("LC1").mode == "full"
+         and abs(planner("LC1").claude.pacing()[2] - last * 10.5 / 20) < 1e-6 and full_seasonal("LC1")
+         and all(i["agent"] == 1 and i["submitted"] for i in infos("LC1", False))),
+        ("LC2: line + $15 -> paced-1: MiniBench drops the agent, seasonal unchanged",
+         planner("LC2").pace == "paced-1" and full_seasonal("LC2")
+         and all(i["agent"] == 0 and i["submitted"] for i in infos("LC2", False))),
+        ("LC3: line + $25 -> paced-2: seasonal drops agent2 (agent + plain Opus + Fable), MiniBench no agent",
+         planner("LC3").pace == "paced-2"
+         and all(i["agent"] == 1 and i["agent2"] == 0 and i["submitted"] for i in infos("LC3", True))
+         and all(i["agent"] == 0 and i["submitted"] for i in infos("LC3", False))),
+        (f"LC4: 3 Jan, $10 left, more than 48 hours before 7 Jan: step-down (mode {planner('LC4').mode}), all submitted",
+         not planner("LC4").claude.in_final_hours() and planner("LC4").mode == "low"
+         and all(i["agent"] == 0 and i["agent2"] == 0 and i["submitted"] for i in infos("LC4"))),
+        (f"LC5: 5 Jan = last 48 hours: full (no step-down with $10 left); day cap ${lc5.daily_cap:.2f} = max($25, $20 + $10); "
+         f"day ${lc5.day_spent():.2f} <= cap; the first seasonal question has the full lineup; all submitted",
+         lc5.in_final_hours() and planner("LC5").mode == "full" and abs(lc5.daily_cap - 30.0) < 1e-6
+         and lc5.day_spent() <= lc5.daily_cap + 1e-9
+         and (lambda first: first["agent"] == 1 and first["agent2"] == 1)(infos("LC5", True)[0])
+         and all(i["submitted"] for i in infos("LC5"))),
+    ]
+
+
 def report() -> tuple[bool, str]:
     # A-J check the plain lineup: the live agent switch is pinned off here;
     # the agent phases set the planner's switch themselves.
@@ -1008,6 +1075,7 @@ def report() -> tuple[bool, str]:
         ("Modes: A, B, E, F, H, I, J frontier; G off", all(mode(p) != "off" for p in frontier_phases) and mode("G") == "off"),
         *agent_checks(out, infos),
     ]
+    checks += last_cycle_checks(out, infos)
     ok = all(c for _, c in checks)
     lines = ["## Frontier lineup rehearsal (recorded replies, 0 model calls, $0)", "",
              f"Budget ${BUDGET:.0f} per cycle; caps ${frontier.CLAUDE_DAILY_CAP:.0f}/UTC day, "
@@ -1028,6 +1096,9 @@ def report() -> tuple[bool, str]:
               "T7": "T7. Claude off, every free Flash at 0 (one paid call)",
               "T8": "T8. Claude off, every free Flash at 0, paid day used up (Nemotron)", "S2": "S2. Two seasonal agents both past their cap",
               "U1": "U1. Pacing: paced-1 (line + $15)", "U2": "U2. Pacing: paced-2 (line + $25)",
+              "LC1": "LC1. Last cycle, 28 Dec noon, on the line", "LC2": "LC2. Last cycle, 28 Dec, line + $15",
+              "LC3": "LC3. Last cycle, 28 Dec, line + $25", "LC4": "LC4. Last cycle, 3 Jan, $10 left (more than 48 h)",
+              "LC5": "LC5. Last cycle, 5 Jan (last 48 h), $10 left, $20 spent today",
               "V": "V. MiniBench burst of 60 from a $0 Claude day",
               "W": "W. $11 seasonal day, then a MiniBench burst of 40 (stops at $12.50)",
               "W48": "W48. MiniBench burst of 60 in the last 48 hours of a cycle",

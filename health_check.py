@@ -387,7 +387,7 @@ def frontier_runs(since: datetime) -> list[dict]:
 def check_claude(now: datetime, report: Report) -> None:
     """The Claude checks and the day's Claude numbers (claude_health.py)."""
     from bot_config import CLAUDE_BUDGET_PER_CYCLE, CLAUDE_CYCLE_RESET_DATE
-    from frontier import cycle_start, reset_date
+    from frontier import cycle_budget, cycle_start, reset_date
 
     token = os.environ["DATA_REPO_TOKEN"]
     ledger = claude_health.load_claude_ledger(token)
@@ -398,7 +398,8 @@ def check_claude(now: datetime, report: Report) -> None:
     if lab is None:
         report.red.append("Claude lab spend (status/claude_lab_spend.json) could not be read: the bot runs without Claude")
     report.claude_days += claude_health.claude_days_lines(
-        ledger, now.date(), cycle_start(now.date(), reset_date(CLAUDE_CYCLE_RESET_DATE)), CLAUDE_BUDGET_PER_CYCLE,
+        ledger, now.date(), cycle_start(now.date(), reset_date(CLAUDE_CYCLE_RESET_DATE)),
+        cycle_budget(cycle_start(now.date(), reset_date(CLAUDE_CYCLE_RESET_DATE)), CLAUDE_BUDGET_PER_CYCLE),
         reset=reset_date(CLAUDE_CYCLE_RESET_DATE), now=now, lab=lab,
     )
     days = claude_health.window_days(now)

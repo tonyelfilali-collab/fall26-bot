@@ -347,9 +347,19 @@ def _cycle_day(reset: date, year: int, month: int) -> date:
 
 
 def cycle_end(start: date, reset: date) -> date:
-    """The day the next billing cycle starts (the cycle that began on `start`)."""
+    """The day the next billing cycle starts (the cycle that began on `start`);
+    the last cycle ends at the season end instead (architect, 13 Dec)."""
+    if start.isoformat() == bot_config.CLAUDE_LAST_CYCLE_START:
+        return date.fromisoformat(bot_config.CLAUDE_LAST_CYCLE_END)
     year, month = (start.year + 1, 1) if start.month == 12 else (start.year, start.month + 1)
     return _cycle_day(reset, year, month)
+
+
+def cycle_budget(start: date | None, default: float) -> float:
+    """The cycle's Claude budget: the last cycle's own (architect, 13 Dec), else `default`."""
+    if start is not None and start.isoformat() == bot_config.CLAUDE_LAST_CYCLE_START:
+        return float(bot_config.CLAUDE_LAST_CYCLE_BUDGET)
+    return default
 
 
 def pace_line(budget: float, start: date, end: date, now: datetime) -> float:
@@ -387,10 +397,10 @@ class ClaudeBudget(SpendGuard):
     def __init__(self, store: Any, budget: float, reset: date | None, today: date | None = None,
                  lab_store: Any = None) -> None:
         super().__init__(store)
-        self.budget = budget
         self.today = today or datetime.now(timezone.utc).date()
         self.reset = reset
         self.cycle = cycle_start(self.today, reset)
+        self.budget = cycle_budget(self.cycle, budget)
         self.cycles: dict[str, float] = {k: float(v) for k, v in (self.raw.get("cycles") or {}).items()}
         # The Replay lab's Claude spend per cycle (CLAUDE_LAB_SPEND_PATH; read only). Unreadable -> no Claude.
         self.lab_cycles: dict[str, float] = {}

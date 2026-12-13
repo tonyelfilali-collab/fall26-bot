@@ -437,7 +437,7 @@ def main_run() -> str:
     if cycle_day is None:
         return "Claude measurement: no billing cycle, nothing run."
     cycle_key = cycle_day.isoformat()
-    money = LabMoney(float(saved.get("spent", 0.0)), live_cycle_spent, bot_config.CLAUDE_BUDGET_PER_CYCLE,
+    money = LabMoney(float(saved.get("spent", 0.0)), live_cycle_spent, frontier.cycle_budget(cycle_day, bot_config.CLAUDE_BUDGET_PER_CYCLE),
                      cycle_base=float((lab_before.get("cycles") or {}).get(cycle_key, 0.0)))
     client = MetaculusClient()
 

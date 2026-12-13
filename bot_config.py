@@ -168,6 +168,14 @@ CLAUDE_BUDGET_PER_CYCLE = 200.0  # dollars of Console credits per billing cycle 
 # 00:00 UTC; a new $200 granted 15 Nov, expiring 18 Dec 00:00 UTC (the 16th was
 # only a grant date). Auto-reload stays OFF.
 CLAUDE_CYCLE_RESET_DATE: str | None = "2026-11-18"
+# The last cycle (architect, 13 Dec): Tony moves to a plan with $100/month of API
+# credit. The cycle that starts 18 Dec 00:00 UTC has its own budget (the confirmed
+# grant) and its pacing line ends at the season end, 6 Jan 23:59 UTC (= 7 Jan
+# 00:00), not 18 Jan; so its last 48 hours are 5-6 Jan. The day cap, per-question
+# caps, step-downs and pacing steps are unchanged.
+CLAUDE_LAST_CYCLE_START = "2026-12-18"
+CLAUDE_LAST_CYCLE_BUDGET = 100.0  # the confirmed grant (dollars)
+CLAUDE_LAST_CYCLE_END = "2027-01-07"  # 00:00 UTC, the end of 6 Jan
 # GPT-5.6 Sol in the frontier lineup (architect, 21 Oct: OFF; doubled in price,
 # GPT bots score badly on the Fall leaderboard).
 FRONTIER_GPT_ENABLED = False

@@ -42,7 +42,7 @@ def test_the_line():
     assert frontier.pace_line(170.0, start, end, datetime(2026, 10, 1, tzinfo=timezone.utc)) == 0.0
     # Short months and the year end.
     assert frontier.cycle_end(date(2027, 1, 31), date(2026, 10, 31)) == date(2027, 2, 28)
-    assert frontier.cycle_end(date(2026, 12, 18), date(2026, 11, 18)) == date(2027, 1, 18)
+    assert frontier.cycle_end(date(2026, 12, 18), date(2026, 11, 18)) == date(2027, 1, 7)  # the last cycle (13 Dec)
 
 
 @pytest.mark.parametrize("spent, mode", [
