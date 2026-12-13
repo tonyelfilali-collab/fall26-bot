@@ -14,6 +14,8 @@ name: Scoreboard
 # per-question peer + log score table (submitted vs each Claude member), reviews/ only.
 # Manual option "width_study" (architect, 6 Dec): width_study.py, numeric/discrete
 # candidates A-D by leave-one-out log score (pre-registered rule), reviews/ only.
+# Manual option "agents_only" (architect, 13 Dec): agents_only_study.py, agents-only
+# median vs claude_first (Fall since 6 Dec + every Claude-era question), reviews/ only.
 on:
   schedule:
     - cron: "30 6 * * 1" # Mondays 06:30 UTC
@@ -42,6 +44,10 @@ on:
         default: false
       width_study:
         description: "Only the numeric/discrete width study (A vs B/C/D, leave-one-out, pre-registered rule), saved to fall26-data reviews/ only"
+        type: boolean
+        default: false
+      agents_only:
+        description: "Only the agents-only study (agent1 + agent2 median vs claude_first, pre-registered rule), saved to fall26-data reviews/ only"
         type: boolean
         default: false
 
@@ -74,13 +80,13 @@ jobs:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
       - name: Score resolved questions
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.calibration != true && inputs.schedule_check != true && inputs.resolved_review != true && inputs.peer_compare != true && inputs.diagnosis != true && inputs.width_study != true) || github.event.schedule == '30 6 * * 1' || steps.schedule.outputs.run == 'true' }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.calibration != true && inputs.schedule_check != true && inputs.resolved_review != true && inputs.peer_compare != true && inputs.diagnosis != true && inputs.width_study != true && inputs.agents_only != true) || github.event.schedule == '30 6 * * 1' || steps.schedule.outputs.run == 'true' }}
         run: poetry run python scoreboard.py
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
       - name: Calibration report
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.calibration == true && inputs.schedule_check != true && inputs.resolved_review != true && inputs.diagnosis != true && inputs.width_study != true) || steps.schedule.outputs.run == 'true' }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.calibration == true && inputs.schedule_check != true && inputs.resolved_review != true && inputs.diagnosis != true && inputs.width_study != true && inputs.agents_only != true) || steps.schedule.outputs.run == 'true' }}
         run: poetry run python calibration.py
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
@@ -106,6 +112,12 @@ jobs:
       - name: Width study
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.width_study == true }}
         run: poetry run python width_study.py
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+      - name: Agents-only study
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.agents_only == true }}
+        run: poetry run python agents_only_study.py
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
