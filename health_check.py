@@ -249,6 +249,47 @@ def check_account_balance(status: int, data: dict | None, report: Report, today:
                            + ("" if opened else " (alert issue not opened)"))
 
 
+SPRING_ISSUE_TITLE = "Spring 2027 FutureEval tournament found"
+
+
+def check_spring(report: Report, look=None, notify=None) -> None:  # type: ignore[no-untyped-def]
+    """Spring 2027 watch (architect, 18 Dec): found -> a warning and ONE GitHub issue
+    (emails Tony) until the bot is switched. Never red; switches nothing."""
+    import spring_watch
+
+    if spring_watch.switched():
+        report.ok.append(f"Spring watch off: the seasonal target is {bot_config.SEASONAL_TOURNAMENT}")
+        return
+    found = (look or spring_watch.watch)()
+    unread = f" (not readable: {', '.join(found.unreadable)})" if found.unreadable else ""
+    if not found.found:
+        report.ok.append("Spring 2027 FutureEval: not announced yet (tournament list, slugs, news page, PyPI)" + unread)
+        return
+    from ensemble import open_alert_issue
+
+    body = "\n".join(f"- {line}" for line in found.found) + (
+        "\n\nNext (architect, 18 Dec): Test Bot on bot-testing-area, then set "
+        "bot_config.SEASONAL_TOURNAMENT to the Spring slug and PREVIOUS_SEASONAL_TOURNAMENT to Fall "
+        "(Fall stays on until its last question closes). Tell the architect and Tony today.")
+    opened = (notify or open_alert_issue)(SPRING_ISSUE_TITLE, body)
+    report.warnings.append("Spring 2027 FutureEval found: " + "; ".join(found.found)
+                           + ("" if opened else " (issue already open or not opened)") + unread)
+
+
+SURVEY_DAY = "2027-01-06"  # architect, 18 Dec: remind Tony of the Fall post-season survey
+
+
+def check_survey_reminder(today: str, report: Report, notify=None) -> None:  # type: ignore[no-untyped-def]
+    """On 6 Jan: remind Tony (a warning + a GitHub issue) to fill the Fall post-season survey."""
+    if today != SURVEY_DAY:
+        return
+    from ensemble import open_alert_issue
+
+    text = "Tony: fill in the Fall 2026 post-season survey today (required for any prize)"
+    opened = (notify or open_alert_issue)(f"Fall post-season survey ({today})", text + " (architect, 18 Dec).")
+    report.warnings.append(text + ("" if opened else " (alert issue not opened)"))
+
+
 def check_log_failures(annotation_titles: list[str], report: Report) -> None:
     comments = [t for t in annotation_titles if t == COMMENT_FAILED_ANNOTATION]
     if comments:
@@ -449,24 +490,27 @@ def check_main_activity(last_commit: datetime, now: datetime, report: Report) ->
 def open_questions(minibench_id: int | str) -> dict:
     from forecasting_tools import MetaculusClient
 
-    from main import FALL_2026_TOURNAMENT_ID
-
     client = MetaculusClient()
-    return {
-        "seasonal": client.get_all_open_questions_from_tournament(FALL_2026_TOURNAMENT_ID),
-        "MiniBench": client.get_all_open_questions_from_tournament(minibench_id),
-    }
+    found = {label: client.get_all_open_questions_from_tournament(tid) for label, tid in seasonal_labels()}
+    found["MiniBench"] = client.get_all_open_questions_from_tournament(minibench_id)
+    return found
+
+
+def seasonal_labels() -> list[tuple[str, int | str]]:
+    """(label, tournament) for each live seasonal target: "seasonal" is the current
+    season; the previous one (still on until its last question closes) is
+    "previous seasonal"."""
+    ids = bot_config.seasonal_tournaments()
+    return [("seasonal", ids[0])] + [("previous seasonal", tid) for tid in ids[1:]]
 
 
 def missed_questions(since: datetime, minibench_id: int | str) -> dict:
     """Tournament questions that closed since `since` (ours or not)."""
     from forecasting_tools import ApiFilter, MetaculusClient
 
-    from main import FALL_2026_TOURNAMENT_ID
-
     client = MetaculusClient()
     missed = {}
-    for label, tournament in (("seasonal", FALL_2026_TOURNAMENT_ID), ("MiniBench", minibench_id)):
+    for label, tournament in (*seasonal_labels(), ("MiniBench", minibench_id)):
         api_filter = ApiFilter(
             allowed_tournaments=[tournament],
             allowed_statuses=["closed", "resolved"],
@@ -532,13 +576,21 @@ def add_coverage(report: Report, load=None) -> None:  # type: ignore[no-untyped-
         report.standings.append(f"- Numeric/discrete 10-90% coverage: unavailable ({type(e).__name__})")
 
 
+def standings_targets(minibench_id: int | str) -> list[tuple[str, int | str]]:
+    """Fall, the current season once it isn't Fall (labelled by its slug), and MiniBench."""
+    targets: list[tuple[str, int | str]] = [("Fall", standings.FALL_PROJECT_ID)]
+    if bot_config.SEASONAL_TOURNAMENT not in (bot_config.FALL_2026_SLUG, standings.FALL_PROJECT_ID):
+        targets.append((str(bot_config.SEASONAL_TOURNAMENT), bot_config.SEASONAL_TOURNAMENT))
+    return targets + [("MiniBench", minibench_id)]
+
+
 def add_standings(now: datetime, minibench_id: int | str, report: Report, store=None, get=None) -> None:
     """Mondays: our Fall and MiniBench standing (standings.py). Fails soft:
     one line "standings: unavailable", never red."""
     try:
         report.standings += standings.standings_lines(
             now.date(),
-            [("Fall", standings.FALL_PROJECT_ID), ("MiniBench", minibench_id)],
+            standings_targets(minibench_id),
             store if store is not None else standings.store(os.environ["DATA_REPO_TOKEN"]),
             get or standings.metaculus_get,
         )
@@ -585,6 +637,8 @@ def run(simulate_miss: bool) -> Report:
         ("claude_first rule", lambda: check_claude_first(
             GitHubFileStore(DATA_REPO, CLAUDE_FIRST_STATUS_PATH, os.environ["DATA_REPO_TOKEN"]).load(),
             bot_config.AGGREGATION_MODE, report)),
+        ("Spring watch", lambda: check_spring(report)),
+        ("survey reminder", lambda: check_survey_reminder(now.date().isoformat(), report)),
         ("stretch monitor", lambda: check_stretch(
             GitHubFileStore(DATA_REPO, STRETCH_STATUS_PATH, os.environ["DATA_REPO_TOKEN"]).load(), report)),
     ]

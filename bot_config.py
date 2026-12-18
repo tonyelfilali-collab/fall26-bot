@@ -162,6 +162,8 @@ FRONTIER_ENABLED = True
 # never leave Claude credit unused at cycle end. Running out = credit error,
 # handled by the 1-hour safety (no retry, never charged).
 CLAUDE_BUDGET_PER_CYCLE = 200.0  # dollars of Console credits per billing cycle (the one budget setting)
+# Architect, 18 Dec: Tony keeps the plan with $200 for 18 Dec - 18 Jan, paced to 18 Jan as
+# before (the last-cycle PR #274 was closed): credit after Fall's 6 Jan end goes to Spring 2027 + MiniBench.
 # A day the monthly credits reset (any month, "YYYY-MM-DD"; None = no Claude).
 # Architect, 16 Nov (Tony's Console): cycles run from the 18th 00:00 UTC to the
 # next 18th. Two credits overlap: $39.58 left of the old one, expiring 18 Nov
@@ -228,6 +230,29 @@ KIMI_SHADOW_MIN_KEY_LEFT = 2.00  # dollars left on the OpenRouter key; under it,
 # (claude_first +0.069/q, Flash -0.052/q). The rule stays in the Scoreboard as a monitor.
 # Test Bot: --aggregation-mode sets it for that run only.
 AGGREGATION_MODE = "claude_first"
+
+# Seasonal tournament: the ONE setting (architect, 18 Dec). The live run, the health
+# check and Tournament info forecast/check every tournament in seasonal_tournaments():
+# the current season, then the previous one (it stays on until its last question
+# closes; with no open question it costs one list call per run).
+# Switch to Spring 2027 (only after its Test Bot on bot-testing-area is green):
+#   SEASONAL_TOURNAMENT = "<the Spring slug>", PREVIOUS_SEASONAL_TOURNAMENT = FALL_2026_SLUG
+FALL_2026_SLUG = "fall-futureeval-2026"  # id 33121
+SEASONAL_TOURNAMENT: int | str = FALL_2026_SLUG
+PREVIOUS_SEASONAL_TOURNAMENT: int | str | None = None
+# Spring 2027 watch (daily health check; spring_watch.py). It only finds and tells;
+# it never switches the bot. The slugs it looks up, and the newest forecasting-tools
+# release on PyPI on 18 Dec (a newer one is read for a SPRING_2027 constant).
+SPRING_2027_SLUGS = ("spring-futureeval-2027", "futureeval-spring-2027", "spring-aib-2027")
+FORECASTING_TOOLS_SEEN = "0.3.7"
+
+
+def seasonal_tournaments() -> tuple[int | str, ...]:
+    """The seasonal tournaments the live run forecasts: the current season first."""
+    previous = PREVIOUS_SEASONAL_TOURNAMENT
+    if previous is None or previous == SEASONAL_TOURNAMENT:
+        return (SEASONAL_TOURNAMENT,)
+    return (SEASONAL_TOURNAMENT, previous)
 
 
 
