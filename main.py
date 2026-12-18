@@ -169,7 +169,9 @@ logger = logging.getLogger(PUBLIC_LOGGER_NAME)
 # Fall 2026 targets. Set explicitly rather than via the forecasting-tools
 # MetaculusClient.CURRENT_* constants, so a library update can't silently
 # move the bot to another tournament.
-FALL_2026_TOURNAMENT_ID = "fall-futureeval-2026"  # id 33121
+FALL_2026_TOURNAMENT_ID = bot_config.FALL_2026_SLUG  # "fall-futureeval-2026", id 33121
+# The live seasonal target(s) come from bot_config.seasonal_tournaments() (architect,
+# 18 Dec: one setting, SEASONAL_TOURNAMENT; Spring 2027 switch steps there).
 # The Fall 2026 MiniBench: the 'minibench' slug, which the library also uses.
 # MiniBench runs in rounds; each live run looks up the current round
 # (minibench.current_minibench_id) and falls back to this slug.
@@ -3047,7 +3049,7 @@ if __name__ == "__main__":
 
     # Per-mode tournament URL shown in the summary banner footer.
     TOURNAMENT_URLS = {
-        "tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
+        "tournament": f"https://www.metaculus.com/tournament/{bot_config.SEASONAL_TOURNAMENT}/",
         "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
         "test_questions": "https://www.metaculus.com/tournament/bot-testing-area/",
     }
@@ -3063,8 +3065,9 @@ if __name__ == "__main__":
         # but a MiniBench question about to close goes before it.
         forecast_reports = []
         minibench_id = current_minibench_id()
+        seasonal_ids = bot_config.seasonal_tournaments()
         open_by_tournament: dict = {}
-        for tournament_id in (FALL_2026_TOURNAMENT_ID, minibench_id):
+        for tournament_id in (*seasonal_ids, minibench_id):
             try:
                 open_by_tournament[tournament_id] = (
                     template_bot.metaculus_client.get_all_open_questions_from_tournament(tournament_id)
@@ -3099,7 +3102,7 @@ if __name__ == "__main__":
             open_by_tournament[tournament_id] = kept
         # Run timing: one queue, researched soonest-closing first.
         queued, template_bot.seasonal_by_post = run_queue(
-            open_by_tournament.get(FALL_2026_TOURNAMENT_ID, []),
+            [q for tid in seasonal_ids for q in open_by_tournament.get(tid, [])],
             open_by_tournament.get(minibench_id, []),
         )
         if queued:
