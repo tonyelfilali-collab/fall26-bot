@@ -939,7 +939,9 @@ parser quota, and half of each free-model Test Bot run (OpenRouter ~50/day).
   standardising then makes it platform-valid.
 - **Combining:** pointwise median of the models' declared CDFs, then
   `final(x) = 0.95 × median + 0.05 × location(x)` (uniform over the range, in the question's
-  x-axis), then the Step 4 checks. Metaculus' own standardising (0.99·F + 0.01·location for
+  x-axis), then at least 2% beyond each OPEN bound, taken from the inside proportionally
+  (`distributions.open_tail_floor`, architect 19 Dec, tail floor study LOO +0.0204/q), then the
+  Step 4 checks. Metaculus' own standardising (0.99·F + 0.01·location for
   closed bounds, slightly different for open ones) is applied once more when submitting.
   Combining on the declared CDFs (not re-standardised copies) avoids stacking that 1% blur
   several times.
