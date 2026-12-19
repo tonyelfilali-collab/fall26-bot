@@ -41,6 +41,10 @@ from forecast_safety import MIN_CDF_STEP, clip_binary, floor_probabilities, is_v
 
 STEP8_PERCENTILES = (0.025, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.975)
 UNIFORM_WEIGHT = 0.05
+# Open-bound tail floor (architect, 19 Dec; Tier C pre-registered, tail_floor_study.py:
+# n=124 Claude-era open-bound numeric/discrete, LOO +0.0204/q vs current, rule > +0.02):
+# at least this much mass beyond each OPEN bound, taken from the inside proportionally.
+OPEN_TAIL_FLOOR = 0.02
 # Above this many CDF points the library's standardising can leave steps under
 # MIN_CDF_STEP (0.01 / (points - 1) < 5e-05).
 LIBRARY_SAFE_CDF_SIZE = 201
@@ -220,23 +224,42 @@ def _declared_cdf(distribution: NumericDistribution, question: Any) -> np.ndarra
     return np.array([p.percentile for p in distribution.get_cdf()])
 
 
+def open_tail_floor(cdf: Any, question: Any, floor: float = OPEN_TAIL_FLOOR) -> Any:
+    """cdf with at least `floor` beyond each OPEN bound, the extra taken from the
+    inside proportionally (the inside shape and the other tail unchanged). A tail
+    already at or above the floor, or a closed bound, is left as it is."""
+    values = np.asarray(cdf, dtype=float)
+    if floor <= 0 or len(values) < 2:
+        return cdf
+    below, above = values[0], 1.0 - values[-1]
+    new_below = max(below, floor) if getattr(question, "open_lower_bound", False) else below
+    new_above = max(above, floor) if getattr(question, "open_upper_bound", False) else above
+    inside, new_inside = values[-1] - values[0], 1.0 - new_below - new_above
+    if (new_below, new_above) == (below, above) or inside <= 0 or new_inside <= 0:
+        return cdf
+    return new_below + (values - values[0]) * (new_inside / inside)
+
+
 def combine_numeric(
     distributions: list[NumericDistribution],
     question: Any,
     weight: float = UNIFORM_WEIGHT,
     center: str = "median",
+    tail_floor: float = OPEN_TAIL_FLOOR,
 ) -> NumericDistribution:
     """
     Pointwise median of the models' CDFs, then (1 - weight) x that + weight x
     uniform over the question's range (uniform in the question's own x-axis):
         final(x) = 0.95 x median_k F_k(x) + 0.05 x location(x)
+    then at least `tail_floor` (2%) beyond each open bound (open_tail_floor).
     Metaculus' own standardising (0.99 F + 0.01 location for closed bounds) is
     applied once more by the library when the forecast is submitted.
     """
     cdfs = np.array([_declared_cdf(d, question) for d in distributions])
     # "mean" is only used by a shadow variant (shadow.py); live is the median.
     median = np.mean(cdfs, axis=0) if center == "mean" else np.median(cdfs, axis=0)
-    mixed = floor_cdf_steps((1 - weight) * median + weight * _grid(question), question)
+    mixed = floor_cdf_steps(open_tail_floor((1 - weight) * median + weight * _grid(question), question, tail_floor),
+                            question)
     template = _template(question)
     values = [template._cdf_location_to_nominal_location(loc) for loc in _grid(question)]
     try:

@@ -17,6 +17,7 @@ from forecasting_tools import (
 
 import main
 from distributions import (
+    OPEN_TAIL_FLOOR,
     STEP8_PERCENTILES,
     median_multiple_choice,
     mix_with_uniform,
@@ -153,7 +154,31 @@ def test_bot_numeric_final_forecast_is_mixed_and_valid():
     forecast = pchip_distribution(nine(50, 80, 120, 200, 300, 420, 560, 650, 720), q)
     final = asyncio.run(_bot()._aggregate_predictions([forecast, forecast], q))
     assert distribution_problems(final, q) == []
-    assert declared_at(final, 300) == pytest.approx(0.95 * declared_at(forecast, 300) + 0.05 * 0.3, abs=1e-6)
+    # 95% of the median + 5% uniform, then the 2% open-upper tail floor (architect, 19 Dec):
+    # the inside scaled so 2% is left above the upper bound; the closed lower bound stays at 0.
+    def mixed(x):
+        return 0.95 * declared_at(forecast, x) + 0.05 * x / 1000
+
+    scale = (1 - OPEN_TAIL_FLOOR) / mixed(1000)
+    assert 1 - mixed(1000) < OPEN_TAIL_FLOOR  # the floor applies here
+    assert declared_at(final, 300) == pytest.approx(mixed(300) * scale, abs=1e-6)
+    assert 1 - declared_at(final, 1000) == pytest.approx(OPEN_TAIL_FLOOR, abs=1e-6)
+
+
+def test_open_tail_floor_only_on_open_bounds_and_only_upward():
+    import numpy as np
+
+    from distributions import open_tail_floor
+
+    cdf = np.array([0.001, 0.3, 0.7, 0.995])
+    both = open_tail_floor(cdf, question(open_lower_bound=True, open_upper_bound=True))
+    assert both[0] == pytest.approx(0.02) and 1 - both[-1] == pytest.approx(0.02)
+    assert (both[2] - both[1]) / (cdf[2] - cdf[1]) == pytest.approx(0.96 / 0.994)  # inside shape kept
+    closed = question()
+    assert open_tail_floor(cdf, closed) is cdf
+    wide = np.array([0.05, 0.5, 0.9])  # 5% and 10% tails: already above the floor
+    assert open_tail_floor(wide, question(open_lower_bound=True, open_upper_bound=True)) is wide
+    assert open_tail_floor(cdf, question(open_upper_bound=True), floor=0.0) is cdf
 
 
 # ---------------------------------------------------------------- multiple choice
