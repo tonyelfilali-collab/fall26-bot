@@ -22,6 +22,10 @@ last 30 minutes), it is a WARNING, not red (architect, 16 Nov): the stuck run
 blocks nothing. Any other refusal, or no live run started in 30 minutes,
 stays red. The once-a-day alert issue is kept either way.
 
+A never-started run created more than 7 days ago (architect, 22 Dec: two November
+ghost runs GitHub won't cancel opened an issue every night) gets one log line
+only: no cancel attempt, no issue, no warning, never red.
+
 Standing rule (pre-approved): it may cancel only never-started runs of the
 live tournament workflow. A started run, or a run "pending" behind another
 run in the queue (normal), is never touched. When it cancels anything it
@@ -55,6 +59,8 @@ RECENT_RUNS = 10
 # waits (seconds). 4 Dec: an "Incident with Actions" made single reads fail, so the watchdog went red
 # though nothing was stuck that it could act on.
 RETRY_WAITS = (5, 15)
+# A never-started run older than this is left alone: one log line, no cancel, no issue, never red (22 Dec).
+IGNORE_AFTER = timedelta(days=7)
 
 
 class GitHubReadFailed(Exception):
@@ -180,7 +186,11 @@ def main(now: datetime | None = None, get: Callable[..., Any] = requests.get,
     jobs_of = lambda run_id: api(f"actions/runs/{run_id}/jobs")["jobs"]  # noqa: E731
     stuck = stuck_runs(runs, jobs_of, now)
     created = {run["id"]: _parse_time(run["created_at"]) for run in runs if run.get("created_at")}
-    lines = []
+    old = [(run_id, minutes) for run_id, minutes in stuck if now - created[run_id] > IGNORE_AFTER]
+    stuck = [(run_id, minutes) for run_id, minutes in stuck if now - created[run_id] <= IGNORE_AFTER]
+    ignored = [f"run {run_id}: never started, created {minutes // 1440} days ago (over {IGNORE_AFTER.days} days): "
+               "left alone (no cancel, no issue)" for run_id, minutes in old]
+    lines: list[str] = []
     recent: list[dict] | None = None
     for run_id, minutes in stuck:
         result = cancel_run(run_id, post, headers, repo)
@@ -193,7 +203,8 @@ def main(now: datetime | None = None, get: Callable[..., Any] = requests.get,
                           f"(a newer live run started and finished; last live start {since} min ago)")
         lines.append(f"run {run_id}: waited {minutes} min with no job started; " + result)
     if not stuck:
-        lines.append(f"No stuck tournament run ({len(runs)} queued/waiting, none over 10 min with no job started)")
+        lines.append(f"No stuck tournament run ({len(runs)} queued/waiting, none over 10 min with no job started"
+                     + (f" except {len(old)} older than {IGNORE_AFTER.days} days)" if old else ")"))
     else:
         notify = notify or (lambda title, body: open_alert_issue(title, body, get, post, headers, repo))
         today = now.date().isoformat()
@@ -201,7 +212,7 @@ def main(now: datetime | None = None, get: Callable[..., Any] = requests.get,
                         "Never-started runs of the live tournament workflow, cancelled by the queue watchdog "
                         "(queue_watchdog.yaml) so the queue can move:\n\n" + "\n".join(f"- {line}" for line in lines))
         lines.append("Alert issue opened" if opened else "Alert issue already open today (or not opened)")
-    return lines
+    return ignored + lines
 
 
 if __name__ == "__main__":

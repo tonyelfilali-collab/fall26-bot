@@ -305,3 +305,33 @@ def test_client_error_is_not_retried(monkeypatch):
     else:
         raise AssertionError("expected GitHubReadFailed")
     assert waits == []
+
+
+# 22 Dec: never-started runs created more than 7 days ago are left alone.
+def test_old_ghost_run_only_gets_a_log_line(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    ghost = {"id": 45649347950, "status": "queued", "created_at": _at(8 * 24 * 60)}  # 8 days
+    gh = FakeGitHub([ghost], {45649347950: []})
+    lines = qw.main(NOW, gh.get, gh.post, notify=lambda *a: (_ for _ in ()).throw(AssertionError("no issue")))
+    assert lines == ["run 45649347950: never started, created 8 days ago (over 7 days): left alone (no cancel, no issue)",
+                     "No stuck tournament run (1 queued/waiting, none over 10 min with no job started except 1 older "
+                     "than 7 days)"]
+    assert gh.posts == []  # no cancel, no force-cancel, no issue
+    assert not _red(lines) and not any("WARNING:" in line for line in lines)
+
+
+def test_fresh_stuck_run_still_cancelled_next_to_an_old_ghost(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    runs = [{"id": 1, "status": "queued", "created_at": _at(30 * 24 * 60)},  # 30 days: left alone
+            {"id": 2, "status": "queued", "created_at": _at(7 * 24 * 60 - 1)},  # just under 7 days: still handled
+            {"id": 3, "status": "queued", "created_at": _at(11)}]
+    gh = FakeGitHub(runs, {1: [], 2: [NEVER_STARTED], 3: [NEVER_STARTED]})
+    lines = qw.main(NOW, gh.get, gh.post)
+    assert lines[0].startswith("run 1: never started, created 30 days ago")
+    assert [u for u, _ in gh.posts] == ["https://api.github.com/repos/o/r/actions/runs/2/cancel",
+                                        "https://api.github.com/repos/o/r/actions/runs/3/cancel",
+                                        "https://api.github.com/repos/o/r/issues"]
+    assert "run 1" not in gh.posts[-1][1]["body"]  # the issue lists only the runs it acted on
+    assert lines[-1] == "Alert issue opened"
