@@ -33,10 +33,11 @@ def on_spring(monkeypatch):
 # ------------------------------------------------------------ the one setting
 
 
-def test_settings_today_fall_only():
-    assert bot_config.SEASONAL_TOURNAMENT == "fall-futureeval-2026"
-    assert bot_config.PREVIOUS_SEASONAL_TOURNAMENT is None
-    assert bot_config.seasonal_tournaments() == ("fall-futureeval-2026",)
+def test_settings_today_spring_first_and_fall_still_on():
+    # architect, 25 Dec: switched to Spring 2027 (id 33232); Fall stays on.
+    assert bot_config.SEASONAL_TOURNAMENT == "spring-futureeval-2027"
+    assert bot_config.PREVIOUS_SEASONAL_TOURNAMENT == "fall-futureeval-2026"
+    assert bot_config.seasonal_tournaments() == ("spring-futureeval-2027", "fall-futureeval-2026")
     assert bot_config.CLAUDE_BUDGET_PER_CYCLE == 200.0  # architect, 18 Dec: kept, paced to 18 Jan
 
 

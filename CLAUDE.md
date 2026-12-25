@@ -76,7 +76,7 @@ The owner is a novice: an architect plans, the owner relays. Explain everything 
   and goes red if any workflow isn't "active"; Keepalive re-enables every workflow daily.
 - `main` requires the "Validate workflows" check (ruleset; YAML parse + actionlint on every PR). Never
   merge with `--admin` to get around it.
-- Seasonal target (architect, 18 Dec): ONE setting, `bot_config.SEASONAL_TOURNAMENT` (Fall now). Spring 2027:
+- Seasonal target (architect, 18 Dec): ONE setting, `bot_config.SEASONAL_TOURNAMENT` (Spring 2027 since 25 Dec, id 33232; Fall = PREVIOUS until its last question closes). Spring 2027:
   the daily health check watches for it (`spring_watch.py`; a GitHub issue when found: tell the architect and Tony
   that day); then Test Bot on bot-testing-area, then SEASONAL_TOURNAMENT = the Spring slug and
   PREVIOUS_SEASONAL_TOURNAMENT = Fall (Fall stays on until its last question closes). MiniBench keeps running
