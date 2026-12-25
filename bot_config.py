@@ -235,11 +235,13 @@ AGGREGATION_MODE = "claude_first"
 # check and Tournament info forecast/check every tournament in seasonal_tournaments():
 # the current season, then the previous one (it stays on until its last question
 # closes; with no open question it costs one list call per run).
-# Switch to Spring 2027 (only after its Test Bot on bot-testing-area is green):
-#   SEASONAL_TOURNAMENT = "<the Spring slug>", PREVIOUS_SEASONAL_TOURNAMENT = FALL_2026_SLUG
+# Switched to Spring 2027 on 25 Dec (architect: GO; found 23 Dec, starts 25 Jan 2027,
+# one practice question open). Fall stays on until its last question closes; then
+# PREVIOUS_SEASONAL_TOURNAMENT = None.
 FALL_2026_SLUG = "fall-futureeval-2026"  # id 33121
-SEASONAL_TOURNAMENT: int | str = FALL_2026_SLUG
-PREVIOUS_SEASONAL_TOURNAMENT: int | str | None = None
+SPRING_2027_SLUG = "spring-futureeval-2027"  # id 33232
+SEASONAL_TOURNAMENT: int | str = SPRING_2027_SLUG
+PREVIOUS_SEASONAL_TOURNAMENT: int | str | None = FALL_2026_SLUG
 # Spring 2027 watch (daily health check; spring_watch.py). It only finds and tells;
 # it never switches the bot. The slugs it looks up, and the newest forecasting-tools
 # release on PyPI on 18 Dec (a newer one is read for a SPRING_2027 constant).
