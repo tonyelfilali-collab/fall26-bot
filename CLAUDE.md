@@ -80,7 +80,7 @@ The owner is a novice: an architect plans, the owner relays. Explain everything 
   the daily health check watches for it (`spring_watch.py`; a GitHub issue when found: tell the architect and Tony
   that day); then Test Bot on bot-testing-area, then SEASONAL_TOURNAMENT = the Spring slug and
   PREVIOUS_SEASONAL_TOURNAMENT = Fall (Fall stays on until its last question closes). MiniBench keeps running
-  between seasons. Claude: $200 per cycle (18 Dec - 18 Jan too); credit after 6 Jan goes to Spring + MiniBench.
+  between seasons. Claude: $200 per cycle (18 Dec - 18 Jan too); credit after 6 Jan goes to Spring + MiniBench. Spring credit applications (architect, 25 Dec): the daily health check reads the participation form (`credit_form_watch.py`; a GitHub issue when they open: tell the architect and Tony that day; Tony applies himself).
 - Master switch: repository variable `BOT_ENABLED`. Real-question workflows exit at once unless
   it is `true`. Emergency stop = set it to `false`.
 - Logs are public: never log research, reasoning or forecast values. Use the `fall26` logger

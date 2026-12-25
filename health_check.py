@@ -276,6 +276,30 @@ def check_spring(report: Report, look=None, notify=None) -> None:  # type: ignor
                            + ("" if opened else " (issue already open or not opened)") + unread)
 
 
+CREDIT_FORM_ISSUE_TITLE = "Spring 2027 credit applications open"
+
+
+def check_credit_form(report: Report, look=None, notify=None) -> None:  # type: ignore[no-untyped-def]
+    """Spring 2027 credit applications (architect, 25 Dec): read the participation form
+    daily; open -> a warning and ONE GitHub issue (emails Tony). Never red."""
+    import credit_form_watch
+
+    state, why = (look or credit_form_watch.check)()
+    if state == credit_form_watch.CLOSED_STATE:
+        report.ok.append("Spring 2027 credit applications: still closed (participation form)")
+        return
+    if state == credit_form_watch.UNKNOWN_STATE:
+        report.warnings.append(f"Spring 2027 credit applications: unknown, {why}; check {credit_form_watch.FORM_URL} by hand")
+        return
+    from ensemble import open_alert_issue
+
+    body = (f"The FutureEval Participation and Credits Form ({credit_form_watch.FORM_URL}): {why}.\n\n"
+            "Next (architect, 25 Dec): tell the architect and Tony today. Tony fills the form himself.")
+    opened = (notify or open_alert_issue)(CREDIT_FORM_ISSUE_TITLE, body)
+    report.warnings.append("Spring 2027 credit applications look OPEN: " + why
+                           + ("" if opened else " (issue already open or not opened)"))
+
+
 SURVEY_DAY = "2027-01-06"  # architect, 18 Dec: remind Tony of the Fall post-season survey
 
 
@@ -639,6 +663,7 @@ def run(simulate_miss: bool) -> Report:
             bot_config.AGGREGATION_MODE, report)),
         ("Spring watch", lambda: check_spring(report)),
         ("survey reminder", lambda: check_survey_reminder(now.date().isoformat(), report)),
+        ("credit form", lambda: check_credit_form(report)),
         ("stretch monitor", lambda: check_stretch(
             GitHubFileStore(DATA_REPO, STRETCH_STATUS_PATH, os.environ["DATA_REPO_TOKEN"]).load(), report)),
     ]
